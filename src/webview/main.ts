@@ -106,6 +106,7 @@ class Renderer {
   private cursor: Cursor = { row: 0, col: 0, visible: false };
   private stickToBottom = true; // auto-scroll to newest unless user scrolled up
   private suppressScrollEvent = false;
+  private scrollPending = false;
 
   private fedBytes = 0;
   private fedOps = 0;
@@ -248,6 +249,7 @@ class Renderer {
         this.paintLine(r);
       }
     }
+    this.hideTrailingBlanks();
   }
 
   // Append blank rows (with DOM lines) until the grid is `target` tall.
@@ -269,6 +271,7 @@ class Renderer {
         cell.style = 0;
       }
     for (let r = 0; r < this.rows; r++) this.paintLine(r);
+    this.hideTrailingBlanks();
   }
 
   private paintRuns(runs: CellRun[]): void {
@@ -295,6 +298,31 @@ class Renderer {
       touched.add(run.row);
     }
     for (const r of touched) this.paintLine(r);
+    this.hideTrailingBlanks();
+  }
+
+  // Collapse ONLY the run of trailing all-blank lines (below the last content
+  // row) so scrollHeight ends at real content — otherwise scroll-to-bottom
+  // lands on empty rows and the composer/status appear pushed up. Leading and
+  // interior blank lines are left alone (they're meaningful spacing). Cheap:
+  // toggles a class, never touches the stable line array.
+  private hideTrailingBlanks(): void {
+    let last = this.rows - 1;
+    while (last >= 0 && this.rowIsBlank(last)) last--;
+    for (let r = 0; r < this.rows; r++) {
+      const el = this.lineEls[r];
+      if (!el) continue;
+      if (r > last) el.classList.add("agentty-hidden");
+      else el.classList.remove("agentty-hidden");
+    }
+  }
+
+  private rowIsBlank(r: number): boolean {
+    const row = this.grid[r];
+    if (!row) return true;
+    for (let c = 0; c < row.length; c++)
+      if (row[c].ch !== " " && row[c].ch !== "") return false;
+    return true;
   }
 
   // Freeze the top `count` live rows into frozen history, then repaint the live
@@ -395,17 +423,17 @@ class Renderer {
   }
 
   private scrollToBottom(): void {
-    // Keep the newest content (the composer) in view. We "stick" to the bottom
-    // unless the user has deliberately scrolled up to read history; any new
-    // frame while stuck snaps back to the bottom. rAF so we measure after the
-    // DOM/layout for this frame has settled (otherwise scrollHeight is stale
-    // and the composer creeps below the fold as content grows).
-    if (!this.stickToBottom) return;
+    // Keep the newest content (the composer) in view while stuck to the bottom.
+    // Coalesce into ONE pending rAF so a burst of frames doesn't schedule a
+    // dozen competing scrolls (the jumpiness). The scroll happens post-layout
+    // so scrollHeight is accurate.
+    if (!this.stickToBottom || this.scrollPending) return;
+    this.scrollPending = true;
     requestAnimationFrame(() => {
+      this.scrollPending = false;
+      if (!this.stickToBottom) return;
       this.suppressScrollEvent = true;
       this.root.scrollTop = this.root.scrollHeight;
-      // Clear on the next tick so the scroll event our write triggers is
-      // ignored, but genuine user scrolls right after are honoured.
       setTimeout(() => {
         this.suppressScrollEvent = false;
       }, 0);

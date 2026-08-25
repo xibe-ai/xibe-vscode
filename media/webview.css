@@ -24,19 +24,16 @@ body {
   /* Cells are laid out row-by-row; whitespace is significant. */
   white-space: pre;
   cursor: text;
-  /* Terminal-style: the prompt/composer sits at the BOTTOM when content is
-     short, but when content overflows the viewport it must scroll from the TOP
-     (not clip the top, which plain justify-content:flex-end does). The
-     margin-top:auto on the content child achieves both: it absorbs slack to
-     push content down when short, and collapses to 0 when content overflows so
-     the scrollbar exposes the full height. */
-  display: flex;
-  flex-direction: column;
+  /* Terminal/buffer model: agentty emits the WHOLE conversation as one tall
+     growing grid (not a fixed viewport), so we render it as a plain scrollable
+     document, top-aligned, and keep the view stuck to the bottom (the
+     composer) as it grows — see scrollToBottom. No flex / margin-top tricks:
+     those fight the scroll and cause the jump-to-top you saw. */
+  display: block;
 }
 
 .agentty-content {
   display: block;
-  margin-top: auto; /* bottom-anchor when short; 0 when overflowing */
 }
 
 .agentty-history,
@@ -49,6 +46,12 @@ body {
   min-height: 1.2em;
   white-space: pre;
   position: relative;
+}
+
+/* Trailing blank lines below the last content row: collapse so the scrollable
+   height ends at real content and scroll-to-bottom lands on the composer. */
+.agentty-line.agentty-hidden {
+  display: none;
 }
 
 .agentty-frozen {
