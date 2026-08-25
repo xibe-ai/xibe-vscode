@@ -100,6 +100,7 @@ export type GridOp =
       baseRow: number;
       runs: CellRun[];
       cursor?: Cursor;
+      widthResolved: boolean;
     }
   // Freeze the top `count` live rows into scrollback history. `runs` (if any)
   // repaint the live region in the same frame.
@@ -243,6 +244,7 @@ export class GridDecoder {
     const baseRow = u16();
     const hasStyles = (flags & 1) !== 0;
     const hasCursor = (flags & 2) !== 0;
+    const widthResolved = (flags & 8) !== 0;
 
     // Style table.
     if (hasStyles) {
@@ -320,10 +322,10 @@ export class GridDecoder {
         // `rows` header field carries the COMMIT COUNT for commit frames.
         return { op: "commit", count: rows, baseRow, runs };
       case FrameType.Full:
-        return { op: "full", cols, rows, baseRow, runs, cursor };
+        return { op: "full", cols, rows, baseRow, runs, cursor, widthResolved };
       case FrameType.Diff:
       default:
-        return { op: "diff", cols, rows, baseRow, runs, cursor };
+        return { op: "diff", cols, rows, baseRow, runs, cursor, widthResolved };
     }
   }
 }

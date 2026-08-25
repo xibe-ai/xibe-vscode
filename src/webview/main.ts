@@ -191,14 +191,14 @@ class Renderer {
         // clear and paint.
         this.resizeLive(op.cols, op.rows);
         this.clearLive();
-        this.paintRuns(op.runs);
+        this.paintRuns(op.runs, op.widthResolved);
         if (op.cursor) this.cursor = op.cursor;
         break;
       case "diff":
         // Patch only the given rows. Resize in place first if the header
         // dimensions changed (grow before a growth diff; shrink is preserving).
         this.resizeLive(op.cols, op.rows);
-        this.paintRuns(op.runs);
+        this.paintRuns(op.runs, op.widthResolved);
         if (op.cursor) this.cursor = op.cursor;
         break;
       case "commit":
@@ -278,24 +278,35 @@ class Renderer {
     this.hideTrailingBlanks();
   }
 
-  private paintRuns(runs: CellRun[]): void {
+  private paintRuns(runs: CellRun[], widthResolved = false): void {
     const touched = new Set<number>();
     for (const run of runs) {
       if (run.row < 0 || run.row >= this.rows) continue;
       const row = this.grid[run.row];
       const chars = Array.from(run.text); // codepoint-aware
-      // maya addresses columns by DISPLAY WIDTH. Advance the paint cursor by
-      // each code point's width so runs stay in lockstep with the emitter:
-      //   2 → wide glyph: occupy this cell + a blank trailing half-cell.
-      //   1 → normal: one cell.
-      //   0 → zero-width combining mark: append onto the PREVIOUS cell's glyph
-      //       (don't consume a column) so accents/joiners don't shift text.
       let col = run.col;
+      if (widthResolved) {
+        // maya resolved width on the wire: ONE codepoint == ONE column, with
+        // U+0000 marking a wide glyph's trailing column. No wcwidth here —
+        // correct layout by construction.
+        for (let k = 0; k < chars.length && col < this.cols; k++, col++) {
+          const ch = chars[k];
+          if (ch.codePointAt(0) === 0) {
+            row[col].ch = ""; // wide-glyph continuation; render nothing
+          } else {
+            row[col].ch = ch;
+          }
+          row[col].style = run.style;
+        }
+        touched.add(run.row);
+        continue;
+      }
+      // Fallback (older maya / width not resolved): advance by display width,
+      // handling zero-width combining marks and wide glyphs ourselves.
       for (let k = 0; k < chars.length && col <= this.cols; k++) {
         const ch = chars[k];
-        const w = charWidth(ch);
-        if (w === 0) {
-          // Combine with the previous cell if there is one.
+        const wch = charWidth(ch);
+        if (wch === 0) {
           const prev = col - 1;
           if (prev >= 0 && prev < this.cols) row[prev].ch += ch;
           continue;
@@ -303,11 +314,11 @@ class Renderer {
         if (col >= this.cols) break;
         row[col].ch = ch;
         row[col].style = run.style;
-        if (w === 2 && col + 1 < this.cols) {
-          row[col + 1].ch = ""; // trailing half; paintLine skips it
+        if (wch === 2 && col + 1 < this.cols) {
+          row[col + 1].ch = "";
           row[col + 1].style = run.style;
         }
-        col += w;
+        col += wch;
       }
       touched.add(run.row);
     }

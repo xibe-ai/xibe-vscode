@@ -97,6 +97,10 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       ...process.env,
       AGENTTY_HOST: "vscode",
       TERM: "xterm-256color",
+      // Ask maya to RESOLVE display width on the wire: wide glyphs get a U+0000
+      // continuation so one codepoint == one grid column. The webview then
+      // needs no wcwidth table — correct column layout by construction.
+      AGENTTY_GRID_WIDTH_RESOLVED: "1",
       // Make sure agentty knows the workspace root even if launched elsewhere.
       AGENTTY_WORKSPACE: this.workspaceCwd(),
     };
