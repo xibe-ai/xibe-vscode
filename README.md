@@ -42,6 +42,46 @@ two ingredients the Emacs module needed — a process and a rendering surface.
    extension opens that file in a real editor tab (**follow-along**), turning
    the agent from a chat box into something that drives the editor.
 
+## Try it in VS Code
+
+```sh
+code ~/projects/agentty-vscode
+```
+
+Then press **F5** (Run → Start Debugging). A second VS Code window opens with the
+extension loaded. In it:
+
+1. **Open a folder** (File → Open Folder) so agentty has a workspace.
+2. Click the **agentty icon in the Activity Bar** (left rail). The panel spawns
+   agentty and renders its real UI as a native grid.
+3. Type into the panel; when the agent edits a file, that file opens in a real
+   editor tab (follow-along).
+
+## Troubleshooting
+
+**The panel shows a `node-pty`/`Module did not self-register`/`compiled against
+a different Node.js version` error.** That's a native-module ABI mismatch: the
+prebuilt `node-pty` doesn't match the Electron that *your* VS Code build ships.
+Rebuild it against VS Code's Electron:
+
+```sh
+cd ~/projects/agentty-vscode
+npm run rebuild-native      # uses @electron/rebuild to match your VS Code
+```
+
+If `electron-rebuild` can't auto-detect the version, pass it explicitly — find
+your VS Code's Electron under Help → About, then:
+
+```sh
+npx electron-rebuild -v <electron-version> \
+  -m ./node_modules/@homebridge/node-pty-prebuilt-multiarch
+```
+
+**"agentty exited" immediately.** Set `agentty.binaryPath` in settings to an
+absolute path (e.g. `/home/you/projects/agentty/build/agentty`), or ensure
+`agentty` is on your `PATH`. The binary must be built from a revision that
+recognises `AGENTTY_HOST=vscode`.
+
 ## Requirements
 
 - The `agentty` binary on your `PATH` (or set `agentty.binaryPath`), built from
