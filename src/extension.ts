@@ -32,10 +32,17 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private pty?: IPty;
   private followAlong = true;
+  private lastSize: { cols: number; rows: number } = { cols: 80, rows: 24 };
+  private readonly log: vscode.OutputChannel;
 
-  constructor(private readonly ctx: vscode.ExtensionContext) {}
+  constructor(private readonly ctx: vscode.ExtensionContext) {
+    this.log = vscode.window.createOutputChannel("agentty");
+    ctx.subscriptions.push(this.log);
+    this.log.appendLine("[agentty] extension activated");
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.log.appendLine("[agentty] resolveWebviewView — mounting panel");
     this.view = view;
     view.webview.options = {
       enableScripts: true,
@@ -49,7 +56,9 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     // Tear down the pty when the view goes away; respawn on re-resolve.
     view.onDidDispose(() => this.killPty());
 
-    this.startAgent();
+    // Do NOT spawn here: the webview's JS hasn't loaded yet, so agentty's
+    // initial Full frame would be posted before anyone is listening and the
+    // panel would stay blank. Wait for the webview to post `ready`.
   }
 
   private cfg() {
@@ -71,12 +80,14 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     let ptyMod;
     try {
       ptyMod = loadPty();
+      this.log.appendLine("[agentty] node-pty loaded OK");
     } catch (e) {
+      this.log.appendLine("[agentty] FATAL: node-pty load failed: " + String(e));
       this.postToWebview({
         type: "fatal",
         text:
-          "Failed to load node-pty native module. Run `npm install` in the " +
-          "extension folder, or install a matching prebuilt.\n" +
+          "Failed to load node-pty native module (ABI mismatch?). Run " +
+          "`npm run rebuild-native` in the extension folder — see README.\n" +
           String(e),
       });
       return;
@@ -90,15 +101,25 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       AGENTTY_WORKSPACE: this.workspaceCwd(),
     };
 
+    this.log.appendLine(
+      `[agentty] spawning "${bin}" cwd=${this.workspaceCwd()} HOST=vscode`
+    );
     try {
       this.pty = ptyMod.spawn(bin, [], {
         name: "xterm-256color",
-        cols: 80,
-        rows: 24,
+        cols: this.lastSize.cols,
+        rows: this.lastSize.rows,
         cwd: this.workspaceCwd(),
         env,
+        // Raw bytes, not a decoded string: the grid protocol is BINARY and
+        // node-pty's default UTF-8 string decode corrupts the frame markers.
+        encoding: null,
       });
+      this.log.appendLine(
+        `[agentty] pty spawned, pid=${this.pty.pid} ${this.lastSize.cols}x${this.lastSize.rows}`
+      );
     } catch (e) {
+      this.log.appendLine("[agentty] FATAL: spawn failed: " + String(e));
       this.postToWebview({
         type: "fatal",
         text:
@@ -110,13 +131,24 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     }
 
     // Pump pty output → webview as raw bytes (base64 so binary survives JSON).
-    this.pty.onData((data: string) => {
-      // node-pty gives us a "binary" latin1 string; convert to raw bytes.
-      const bytes = Buffer.from(data, "binary");
+    let firstData = true;
+    this.pty.onData((data: string | Buffer) => {
+      // With encoding:null, node-pty emits Buffers. Older paths may still hand
+      // a latin1 string — normalise both to a raw Buffer.
+      const bytes = Buffer.isBuffer(data)
+        ? data
+        : Buffer.from(data as string, "binary");
+      if (firstData) {
+        firstData = false;
+        this.log.appendLine(
+          `[agentty] first pty output: ${bytes.length} bytes (buffer=${Buffer.isBuffer(data)})`
+        );
+      }
       this.postToWebview({ type: "data", b64: bytes.toString("base64") });
     });
 
     this.pty.onExit(({ exitCode }) => {
+      this.log.appendLine(`[agentty] pty exited code=${exitCode}`);
       this.postToWebview({ type: "exit", code: exitCode });
       this.pty = undefined;
     });
@@ -124,8 +156,15 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
 
   private onWebviewMessage(msg: any): void {
     switch (msg?.type) {
+      case "log":
+        this.log.appendLine("[webview] " + String(msg.text));
+        break;
       case "ready":
-        // Webview mounted; it will send an initial resize next.
+        // Webview mounted and listening — NOW spawn agentty so its first
+        // frame lands in a live listener. Guard against a double-spawn if
+        // the webview re-sends ready (retainContextWhenHidden re-show).
+        this.log.appendLine("[agentty] webview ready — starting agent");
+        if (!this.pty) this.startAgent();
         break;
       case "input":
         // Keystrokes (already encoded as the bytes agentty expects).
@@ -134,11 +173,14 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         }
         break;
       case "resize":
-        if (this.pty && msg.cols > 0 && msg.rows > 0) {
-          try {
-            this.pty.resize(msg.cols, msg.rows);
-          } catch {
-            /* pty may have exited */
+        if (msg.cols > 0 && msg.rows > 0) {
+          this.lastSize = { cols: msg.cols, rows: msg.rows };
+          if (this.pty) {
+            try {
+              this.pty.resize(msg.cols, msg.rows);
+            } catch {
+              /* pty may have exited */
+            }
           }
         }
         break;

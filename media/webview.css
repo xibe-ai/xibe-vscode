@@ -26,7 +26,7 @@ body {
   cursor: text;
 }
 
-.agentty-scrollback,
+.agentty-history,
 .agentty-live {
   display: block;
 }
@@ -35,6 +35,24 @@ body {
   display: block;
   min-height: 1.2em;
   white-space: pre;
+  position: relative;
+}
+
+.agentty-frozen {
+  /* committed scrollback — visually identical, just never repainted */
+}
+
+/* Block cursor: a caret drawn at --cursor-col on the active line. */
+.agentty-line.agentty-hascursor::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(var(--cursor-col, 0) * 1ch);
+  width: 1ch;
+  height: 1.2em;
+  background: var(--vscode-terminalCursor-foreground, var(--vscode-editorCursor-foreground));
+  opacity: 0.65;
+  pointer-events: none;
 }
 
 .agentty-cell {

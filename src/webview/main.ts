@@ -1,29 +1,41 @@
 // webview/main.ts — the native grid renderer (browser context inside VS Code).
 //
 // Receives raw pty bytes from the extension host, decodes them with GridDecoder,
-// and paints agentty's cell grid into a DOM grid styled with VS Code theme
-// variables — no terminal emulator, no ANSI. Captures keyboard input and sends
-// it back as the bytes agentty expects, and reports its measured cols/rows so
-// the pty (and agentty's layout) match the panel size exactly.
+// and paints agentty's cell grid into a DOM surface styled with VS Code theme
+// variables — no terminal emulator, no ANSI.
+//
+// ─── Rendering model (this is what makes it correct) ─────────────────────────
+// maya's grid is a growing surface split into two regions, exactly like an
+// ansi-term with scrollback:
+//
+//     ┌──────────────────────────┐
+//     │  FROZEN HISTORY          │  committed scrollback — never repaints
+//     ├──────────────────────────┤  ← "home" boundary
+//     │  LIVE region (rows tall)  │  repainted by Diff/Full frames, rows are
+//     │                          │    addressed 0..rows-1 RELATIVE to home
+//     └──────────────────────────┘
+//
+//   • Diff/Full frames paint runs at (row, col) RELATIVE to the live region.
+//     `full` clears the live region first; `diff` patches only the given rows.
+//   • Commit(n) freezes the top n live rows into frozen history and shrinks the
+//     live region's logical top by n — O(1), no repaint of history. This is how
+//     agentty grows durable scrollback (messages, tool cards) above the
+//     composer. Mishandling commit is what left the top of the panel blank.
+//
+// We model this with two DOM containers: `history` (append-only committed lines)
+// and `live` (a rebuildable block of exactly `rows` lines). Commit moves the top
+// n live lines' rendered HTML into history.
 
-import {
-  GridDecoder,
-  GColor,
-  Style,
-  ATTR,
-  CellRun,
-  GridOp,
-} from "../grid";
+import { GridDecoder, GColor, Style, ATTR, CellRun, GridOp, Cursor } from "../grid";
 
-// The VS Code webview API (injected).
-declare function acquireVsCodeApi(): {
-  postMessage(msg: unknown): void;
-};
+declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 const vscode = acquireVsCodeApi();
 
+function hostLog(text: string) {
+  vscode.postMessage({ type: "log", text });
+}
+
 // ── theme colour resolution ──────────────────────────────────────────────────
-// The 16 ANSI names map to VS Code's terminal.ansi* theme variables so the grid
-// matches the user's theme. Indexed-256 and RGB resolve directly.
 const ANSI16 = [
   "--vscode-terminal-ansiBlack",
   "--vscode-terminal-ansiRed",
@@ -43,7 +55,6 @@ const ANSI16 = [
   "--vscode-terminal-ansiBrightWhite",
 ];
 
-// The xterm 256-colour cube → hex, for indexed colours ≥ 16.
 function xterm256(idx: number): string {
   if (idx < 16) return `var(${ANSI16[idx]})`;
   if (idx >= 232) {
@@ -51,22 +62,15 @@ function xterm256(idx: number): string {
     return rgbHex(v, v, v);
   }
   const c = idx - 16;
-  const r = Math.floor(c / 36);
-  const g = Math.floor((c % 36) / 6);
-  const b = c % 6;
   const conv = (n: number) => (n === 0 ? 0 : 55 + n * 40);
-  return rgbHex(conv(r), conv(g), conv(b));
+  return rgbHex(conv(Math.floor(c / 36)), conv(Math.floor((c % 36) / 6)), conv(c % 6));
 }
-
 function rgbHex(r: number, g: number, b: number): string {
-  const h = (n: number) => n.toString(16).padStart(2, "0");
+  const h = (n: number) => (n & 255).toString(16).padStart(2, "0");
   return `#${h(r)}${h(g)}${h(b)}`;
 }
-
-function colorCss(c: GColor, isFg: boolean): string | null {
+function colorCss(c: GColor): string | null {
   switch (c.kind) {
-    case 0:
-      return null; // default → inherit
     case 1:
       return `var(${ANSI16[c.idx & 15]})`;
     case 2:
@@ -74,70 +78,158 @@ function colorCss(c: GColor, isFg: boolean): string | null {
     case 3:
       return rgbHex(c.r, c.g, c.b);
     default:
-      return isFg ? null : null;
+      return null; // inherit
   }
 }
 
-// ── a single terminal cell ────────────────────────────────────────────────────
+// ── a single cell ─────────────────────────────────────────────────────────────
 interface Cell {
   ch: string;
   style: number;
 }
+const BLANK: Cell = { ch: " ", style: 0 };
 
 class Renderer {
   private root: HTMLElement;
+  private history: HTMLElement; // committed scrollback (append-only)
+  private live: HTMLElement; // the live region
+
   private decoder = new GridDecoder();
   private cols = 80;
   private rows = 24;
-  private grid: Cell[][] = [];
+  private grid: Cell[][] = []; // live region cells [row][col]
   private lineEls: HTMLDivElement[] = [];
-  private scrollback: HTMLDivElement; // committed lines (frozen)
-  private live: HTMLDivElement; // the live viewport
+
   private cellW = 8;
   private cellH = 17;
+  private cursor: Cursor = { row: 0, col: 0, visible: false };
+
+  private fedBytes = 0;
+  private fedOps = 0;
+  private reports = 0;
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.scrollback = document.createElement("div");
-    this.scrollback.className = "agentty-scrollback";
+    this.history = document.createElement("div");
+    this.history.className = "agentty-history";
     this.live = document.createElement("div");
     this.live.className = "agentty-live";
-    root.appendChild(this.scrollback);
-    root.appendChild(this.live);
+    root.append(this.history, this.live);
     this.measureCell();
-    this.allocGrid();
+    this.allocLive();
     this.installInput();
     this.installResize();
   }
 
-  // Measure one monospace cell so we can compute cols/rows from panel size.
-  private measureCell(): void {
-    const probe = document.createElement("span");
-    probe.className = "agentty-cell";
-    probe.textContent = "M";
-    probe.style.position = "absolute";
-    probe.style.visibility = "hidden";
-    this.root.appendChild(probe);
-    const r = probe.getBoundingClientRect();
-    this.cellW = r.width || 8;
-    this.cellH = r.height || 17;
-    probe.remove();
+  // ── incoming bytes ──────────────────────────────────────────────────────────
+  feed(bytes: Uint8Array): void {
+    let ops: GridOp[];
+    try {
+      ops = this.decoder.feed(bytes);
+    } catch (e) {
+      hostLog("decode error: " + String(e));
+      return;
+    }
+    this.fedBytes += bytes.length;
+    this.fedOps += ops.length;
+    for (const op of ops) {
+      try {
+        this.apply(op);
+      } catch (e) {
+        hostLog("apply error on " + op.op + ": " + String(e));
+      }
+    }
+    if (this.reports < 4 && this.fedOps > 0) {
+      this.reports++;
+      hostLog(
+        `feed: bytes=${this.fedBytes} ops=${this.fedOps} grid=${this.cols}x${this.rows} ` +
+          `histLines=${this.history.childElementCount} liveLines=${this.lineEls.length}`
+      );
+    }
+    this.renderCursor();
+    this.scrollToBottom();
   }
 
-  private allocGrid(): void {
-    this.grid = [];
-    for (let r = 0; r < this.rows; r++) {
-      const row: Cell[] = [];
-      for (let c = 0; c < this.cols; c++) row.push({ ch: " ", style: 0 });
-      this.grid.push(row);
+  // Draw a block cursor as a class on the target line's cell. Cheap and
+  // good enough; a full inline caret can come later.
+  private renderCursor(): void {
+    for (const el of this.lineEls) el.classList.remove("agentty-hascursor");
+    if (!this.cursor.visible) return;
+    const el = this.lineEls[this.cursor.row];
+    if (!el) return;
+    el.classList.add("agentty-hascursor");
+    el.style.setProperty("--cursor-col", String(this.cursor.col));
+  }
+
+  private apply(op: GridOp): void {
+    switch (op.op) {
+      case "resize":
+        if (op.cols !== this.cols || op.rows !== this.rows) {
+          this.cols = op.cols;
+          this.rows = op.rows;
+          this.allocLive();
+        }
+        break;
+      case "clear":
+        this.clearLive();
+        break;
+      case "full":
+        // A full frame is the authoritative live-region contents: clear then
+        // paint. It may also change dimensions.
+        if (op.cols !== this.cols || op.rows !== this.rows) {
+          this.cols = op.cols;
+          this.rows = op.rows;
+          this.allocLive();
+        } else {
+          this.clearLive();
+        }
+        this.paintRuns(op.runs);
+        if (op.cursor) this.cursor = op.cursor;
+        break;
+      case "diff":
+        // Patch only the given rows of the live region.
+        if (op.cols !== this.cols || op.rows !== this.rows) {
+          this.cols = op.cols;
+          this.rows = op.rows;
+          this.allocLive();
+        }
+        this.paintRuns(op.runs);
+        if (op.cursor) this.cursor = op.cursor;
+        break;
+      case "commit":
+        this.commit(op.count, op.runs);
+        break;
+      case "cursor":
+        this.cursor = op.cursor;
+        break;
+      case "bell":
+        this.root.classList.add("agentty-bell");
+        setTimeout(() => this.root.classList.remove("agentty-bell"), 120);
+        break;
+      case "osc":
+        vscode.postMessage({ type: "follow", json: op.json });
+        break;
     }
+  }
+
+  // ── live-region model ───────────────────────────────────────────────────────
+  private allocLive(): void {
+    this.grid = Array.from({ length: this.rows }, () =>
+      Array.from({ length: this.cols }, () => ({ ...BLANK }))
+    );
     this.rebuildLiveDom();
   }
 
+  // Rebuild the live DOM to cover exactly the rows that have content. agentty's
+  // inline mode uses a very tall surface (e.g. 500 rows) but paints only a
+  // handful near the composer, so materialising every row would bury the
+  // content under hundreds of blank lines (the "blank panel" bug). We render
+  // rows [0 .. lastNonEmpty] and no further.
   private rebuildLiveDom(): void {
+    const last = this.lastContentRow();
     this.live.textContent = "";
     this.lineEls = [];
-    for (let r = 0; r < this.rows; r++) {
+    for (let r = 0; r <= last; r++) {
       const el = document.createElement("div");
       el.className = "agentty-line";
       this.live.appendChild(el);
@@ -146,112 +238,111 @@ class Renderer {
     }
   }
 
-  // ── incoming bytes ──────────────────────────────────────────────────────────
-  feed(bytes: Uint8Array): void {
-    const ops = this.decoder.feed(bytes);
-    for (const op of ops) this.apply(op);
-  }
-
-  private apply(op: GridOp): void {
-    switch (op.op) {
-      case "clear":
-        for (const row of this.grid)
-          for (const cell of row) {
-            cell.ch = " ";
-            cell.style = 0;
-          }
-        for (let r = 0; r < this.rows; r++) this.paintLine(r);
-        break;
-      case "bell":
-        // Subtle flash — VS Code has no bell; flash the panel border.
-        this.root.classList.add("agentty-bell");
-        setTimeout(() => this.root.classList.remove("agentty-bell"), 120);
-        break;
-      case "full":
-      case "diff":
-        if (op.cols !== this.cols || op.rows !== this.rows) {
-          this.cols = op.cols;
-          this.rows = op.rows;
-          this.allocGrid();
-        }
-        this.applyRuns(op.runs);
-        break;
-      case "resize":
-        this.cols = op.cols;
-        this.rows = op.rows;
-        this.allocGrid();
-        break;
-      case "commit":
-        // Freeze `count` top rows into scrollback, then the runs repaint the
-        // live viewport. This is how agentty grows durable history.
-        this.commit(op.count, op.runs);
-        break;
-      case "osc":
-        vscode.postMessage({ type: "follow", json: op.json });
-        break;
+  // Index of the last row containing any non-blank cell (>= 0). Returns 0 for
+  // an all-blank grid so we always have at least one line.
+  private lastContentRow(): number {
+    for (let r = this.rows - 1; r >= 0; r--) {
+      const row = this.grid[r];
+      for (let c = 0; c < this.cols; c++)
+        if (row[c].ch !== " " || row[c].style !== 0) return r;
     }
+    return 0;
   }
 
-  private applyRuns(runs: CellRun[]): void {
-    const touched = new Set<number>();
+  private clearLive(): void {
+    for (const row of this.grid)
+      for (const cell of row) {
+        cell.ch = " ";
+        cell.style = 0;
+      }
+    for (let r = 0; r < this.rows; r++) this.paintLine(r);
+  }
+
+  private paintRuns(runs: CellRun[]): void {
+    let grew = false;
     for (const run of runs) {
       if (run.row < 0 || run.row >= this.rows) continue;
       const row = this.grid[run.row];
-      const chars = Array.from(run.text);
+      const chars = Array.from(run.text); // codepoint-aware
       for (let k = 0; k < chars.length && run.col + k < this.cols; k++) {
-        row[run.col + k] = { ch: chars[k], style: run.style };
+        const cell = row[run.col + k];
+        cell.ch = chars[k];
+        cell.style = run.style;
       }
-      touched.add(run.row);
+      // Row painted beyond the materialised DOM — the surface's content grew.
+      if (run.row >= this.lineEls.length) grew = true;
     }
-    for (const r of touched) this.paintLine(r);
+    if (grew) {
+      // Content extent expanded past our rendered lines; rebuild to cover it.
+      this.rebuildLiveDom();
+    } else {
+      const touched = new Set<number>();
+      for (const run of runs)
+        if (run.row >= 0 && run.row < this.lineEls.length) touched.add(run.row);
+      for (const r of touched) this.paintLine(r);
+    }
   }
 
+  // Freeze the top `count` live rows into frozen history, then repaint the live
+  // region with the frame's runs. The committed lines' rendered HTML is moved
+  // (not cloned) into history; the live region is then rebuilt for the new top.
   private commit(count: number, runs: CellRun[]): void {
-    // Snapshot the current top `count` rows into the frozen scrollback.
-    for (let r = 0; r < count && r < this.rows; r++) {
+    const n = Math.max(0, Math.min(count, this.rows));
+    for (let r = 0; r < n; r++) {
+      // Snapshot the current top line into history as a frozen copy.
       const frozen = this.lineEls[r].cloneNode(true) as HTMLDivElement;
-      this.scrollback.appendChild(frozen);
+      frozen.className = "agentty-line agentty-frozen";
+      this.history.appendChild(frozen);
     }
-    // Then the runs (if any) repaint the live viewport for the new frame.
-    if (runs.length > 0) this.applyRuns(runs);
-    // Keep scrollback bounded.
-    const MAX = 5000;
-    while (this.scrollback.childElementCount > MAX)
-      this.scrollback.firstElementChild?.remove();
-    // Auto-scroll to bottom.
-    this.root.scrollTop = this.root.scrollHeight;
+    // The committed rows scroll off the top: shift the live grid up by n and
+    // blank the newly-exposed bottom rows, then repaint. This mirrors maya's
+    // home-marker bump (the top n live rows became permanent history).
+    if (n > 0) {
+      this.grid.splice(0, n);
+      for (let r = 0; r < n; r++)
+        this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
+      for (let r = 0; r < this.rows; r++) this.paintLine(r);
+    }
+    if (runs.length > 0) this.paintRuns(runs);
+
+    // Bound history so a very long session doesn't grow unbounded.
+    const MAX_HISTORY = 10000;
+    while (this.history.childElementCount > MAX_HISTORY)
+      this.history.firstElementChild?.remove();
   }
 
-  // ── painting ─────────────────────────────────────────────────────────────────
+  // ── DOM painting ────────────────────────────────────────────────────────────
   private paintLine(r: number): void {
     const el = this.lineEls[r];
     if (!el) return;
-    el.textContent = "";
     const row = this.grid[r];
-    // Coalesce adjacent cells with the same style into one span.
+    // Coalesce adjacent same-style cells into one span (far fewer DOM nodes).
+    const frag = document.createDocumentFragment();
     let c = 0;
     while (c < this.cols) {
       const sid = row[c].style;
-      let end = c;
       let text = "";
-      while (end < this.cols && row[end].style === sid) {
-        text += row[end].ch;
-        end++;
+      const start = c;
+      while (c < this.cols && row[c].style === sid) {
+        text += row[c].ch;
+        c++;
       }
+      // Trailing all-default run: skip if it's just blanks to the EOL.
+      if (sid === 0 && c === this.cols && text.trim() === "" && start > 0) break;
       const span = document.createElement("span");
       span.className = "agentty-cell";
       this.applyStyle(span, sid);
       span.textContent = text;
-      el.appendChild(span);
-      c = end;
+      frag.appendChild(span);
     }
+    el.replaceChildren(frag);
   }
 
   private applyStyle(span: HTMLSpanElement, sid: number): void {
     const s: Style | null = this.decoder.style(sid);
     if (!s) return;
-    let fg = colorCss(s.fg, true);
-    let bg = colorCss(s.bg, false);
+    let fg = colorCss(s.fg);
+    let bg = colorCss(s.bg);
     if (s.attrs & ATTR.INVERSE) {
       const t = fg;
       fg = bg ?? "var(--vscode-editor-background)";
@@ -262,12 +353,34 @@ class Renderer {
     if (s.attrs & ATTR.BOLD) span.style.fontWeight = "bold";
     if (s.attrs & ATTR.DIM) span.style.opacity = "0.6";
     if (s.attrs & ATTR.ITALIC) span.style.fontStyle = "italic";
-    if (s.attrs & ATTR.UNDERLINE) span.style.textDecoration = "underline";
-    if (s.attrs & ATTR.STRIKE)
-      span.style.textDecoration =
-        (span.style.textDecoration ? span.style.textDecoration + " " : "") +
-        "line-through";
+    let deco = "";
+    if (s.attrs & ATTR.UNDERLINE) deco = "underline";
+    if (s.attrs & ATTR.STRIKE) deco += (deco ? " " : "") + "line-through";
+    if (deco) span.style.textDecoration = deco;
     if (s.attrs & ATTR.CONCEAL) span.style.visibility = "hidden";
+  }
+
+  private scrollToBottom(): void {
+    // Only autoscroll if the user is already near the bottom (don't yank them
+    // back while they're reading scrollback).
+    const nearBottom =
+      this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight < 40;
+    if (nearBottom) this.root.scrollTop = this.root.scrollHeight;
+  }
+
+  // ── cell measurement ────────────────────────────────────────────────────────
+  private measureCell(): void {
+    const probe = document.createElement("span");
+    probe.className = "agentty-cell";
+    probe.textContent = "M".repeat(10);
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    probe.style.whiteSpace = "pre";
+    this.root.appendChild(probe);
+    const r = probe.getBoundingClientRect();
+    this.cellW = r.width / 10 || 8;
+    this.cellH = r.height || 17;
+    probe.remove();
   }
 
   // ── input ─────────────────────────────────────────────────────────────────────
@@ -278,15 +391,13 @@ class Renderer {
       e.preventDefault();
       vscode.postMessage({ type: "input", data: b64(bytes) });
     });
-    // Paste.
     this.root.addEventListener("paste", (e) => {
       const text = e.clipboardData?.getData("text");
       if (text) {
         e.preventDefault();
-        vscode.postMessage({ type: "input", data: b64utf8(text) });
+        vscode.postMessage({ type: "input", data: b64(new TextEncoder().encode(text)) });
       }
     });
-    // Focus the grid on click so it captures keys.
     this.root.addEventListener("mousedown", () => this.root.focus());
   }
 
@@ -297,8 +408,8 @@ class Renderer {
   }
 
   private recomputeSize(): void {
-    const w = this.root.clientWidth;
-    const h = this.root.clientHeight;
+    const w = this.root.clientWidth - 12; // padding
+    const h = this.root.clientHeight - 8;
     const cols = Math.max(20, Math.floor(w / this.cellW));
     const rows = Math.max(6, Math.floor(h / this.cellH));
     vscode.postMessage({ type: "resize", cols, rows });
@@ -309,18 +420,16 @@ class Renderer {
     el.className = "agentty-fatal";
     el.textContent = text;
     this.root.appendChild(el);
+    this.scrollToBottom();
   }
 }
 
 // ── key encoding ──────────────────────────────────────────────────────────────
 function keyToBytes(e: KeyboardEvent): Uint8Array | null {
-  // Modifiers alone: ignore.
   if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta")
     return null;
-
   const enc = (s: string) => new TextEncoder().encode(s);
 
-  // Named keys.
   const named: Record<string, string> = {
     Enter: "\r",
     Tab: "\t",
@@ -339,22 +448,13 @@ function keyToBytes(e: KeyboardEvent): Uint8Array | null {
   };
   if (named[e.key] !== undefined) return enc(named[e.key]);
 
-  // Ctrl+letter → control byte.
   if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
     const code = e.key.toUpperCase().charCodeAt(0);
     if (code >= 64 && code <= 95) return new Uint8Array([code - 64]);
-    if (e.key === " ") return new Uint8Array([0]); // Ctrl+Space → NUL
+    if (e.key === " ") return new Uint8Array([0]);
   }
-
-  // Alt+char → ESC prefix.
-  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) {
-    return enc("\x1b" + e.key);
-  }
-
-  // Printable character.
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-    return enc(e.key);
-  }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) return enc("\x1b" + e.key);
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return enc(e.key);
   return null;
 }
 
@@ -363,15 +463,24 @@ function b64(bytes: Uint8Array): string {
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s);
 }
-function b64utf8(text: string): string {
-  return b64(new TextEncoder().encode(text));
-}
 
 // ── boot ───────────────────────────────────────────────────────────────────────
-const rootEl = document.getElementById("agentty-grid")!;
-const renderer = new Renderer(rootEl);
-rootEl.focus();
+let renderer: Renderer;
+try {
+  const rootEl = document.getElementById("agentty-grid");
+  if (!rootEl) throw new Error("#agentty-grid missing");
+  renderer = new Renderer(rootEl);
+  rootEl.focus();
+  hostLog("webview booted, renderer ready");
+} catch (e) {
+  hostLog("WEBVIEW FATAL during boot: " + String(e));
+  document.body.innerHTML =
+    '<pre style="color:var(--vscode-errorForeground);padding:8px">webview boot error: ' +
+    String(e) +
+    "</pre>";
+}
 
+let dataCount = 0;
 window.addEventListener("message", (ev) => {
   const msg = ev.data;
   switch (msg?.type) {
@@ -379,14 +488,16 @@ window.addEventListener("message", (ev) => {
       const bin = atob(msg.b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      renderer.feed(bytes);
+      if (dataCount === 0) hostLog(`first data msg: ${bytes.length} bytes`);
+      dataCount++;
+      renderer?.feed(bytes);
       break;
     }
     case "fatal":
-      renderer.fatal(msg.text);
+      renderer?.fatal(msg.text);
       break;
     case "exit":
-      renderer.fatal(`\nagentty exited (code ${msg.code}). Run “agentty: Restart Agent”.`);
+      renderer?.fatal(`\nagentty exited (code ${msg.code}). Run "agentty: Restart Agent".`);
       break;
   }
 });
