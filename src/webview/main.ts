@@ -168,35 +168,29 @@ class Renderer {
   private apply(op: GridOp): void {
     switch (op.op) {
       case "resize":
-        if (op.cols !== this.cols || op.rows !== this.rows) {
-          this.cols = op.cols;
-          this.rows = op.rows;
-          this.allocLive();
-        }
+        // Resize the live region IN PLACE: keep existing rows, add blank rows
+        // on grow / drop bottom rows on shrink. NEVER reallocate — agentty
+        // does not re-state surviving content after a resize (there are no
+        // commit/full frames), so wiping here is exactly what made the user's
+        // message disappear when the reply arrived. This mirrors the Emacs
+        // agentty-grid--resize model.
+        this.resizeLive(op.cols, op.rows);
         break;
       case "clear":
         this.clearLive();
         break;
       case "full":
-        // A full frame is the authoritative live-region contents: clear then
-        // paint. It may also change dimensions.
-        if (op.cols !== this.cols || op.rows !== this.rows) {
-          this.cols = op.cols;
-          this.rows = op.rows;
-          this.allocLive();
-        } else {
-          this.clearLive();
-        }
+        // Full = authoritative live contents. Resize in place if needed, then
+        // clear and paint.
+        this.resizeLive(op.cols, op.rows);
+        this.clearLive();
         this.paintRuns(op.runs);
         if (op.cursor) this.cursor = op.cursor;
         break;
       case "diff":
-        // Patch only the given rows of the live region.
-        if (op.cols !== this.cols || op.rows !== this.rows) {
-          this.cols = op.cols;
-          this.rows = op.rows;
-          this.allocLive();
-        }
+        // Patch only the given rows. Resize in place first if the header
+        // dimensions changed (grow before a growth diff; shrink is preserving).
+        this.resizeLive(op.cols, op.rows);
         this.paintRuns(op.runs);
         if (op.cursor) this.cursor = op.cursor;
         break;
@@ -217,59 +211,53 @@ class Renderer {
   }
 
   // ── live-region model ───────────────────────────────────────────────────────
-  // A STABLE 1:1 mapping: one <div> per grid row, always `this.rows` of them,
-  // painted in place. Diffs patch individual rows; nothing is destroyed or
-  // re-indexed mid-stream (the churn that made text disappear). Trailing blank
-  // lines are hidden via a class so the composer sits at the visual bottom.
+  // The live region is EXACTLY `rows` lines (Emacs agentty-grid model). One
+  // <div> per row, 1:1, painted in place. Nothing is ever reallocated on
+  // resize — we only add/remove rows at the BOTTOM, preserving all surviving
+  // content, because agentty does not re-state survivors after a resize.
   private allocLive(): void {
-    this.grid = Array.from({ length: this.rows }, () =>
-      Array.from({ length: this.cols }, () => ({ ...BLANK }))
-    );
+    this.grid = [];
     this.live.textContent = "";
     this.lineEls = [];
-    for (let r = 0; r < this.rows; r++) {
+    this.growTo(this.rows);
+  }
+
+  // Resize in place to cols×rows: preserve existing rows, append blanks on
+  // grow, drop bottom rows on shrink. Also truncate line tails on a narrowing
+  // width change (survivors past the new width were never overwritten).
+  private resizeLive(cols: number, rows: number): void {
+    if (cols === this.cols && rows === this.rows) return;
+    const widthChanged = cols !== this.cols && cols > 0;
+    this.cols = cols;
+    if (rows > this.rows) {
+      this.growTo(rows);
+    } else if (rows < this.rows) {
+      // Drop the bottom (rows..end) lines; keep the top `rows`.
+      for (let r = rows; r < this.lineEls.length; r++) this.lineEls[r].remove();
+      this.lineEls.length = rows;
+      this.grid.length = rows;
+    }
+    this.rows = rows;
+    if (widthChanged) {
+      // Truncate every surviving line to the new width and repaint.
+      for (let r = 0; r < this.rows; r++) {
+        if (this.grid[r].length > cols) this.grid[r].length = cols;
+        while (this.grid[r].length < cols) this.grid[r].push({ ...BLANK });
+        this.paintLine(r);
+      }
+    }
+  }
+
+  // Append blank rows (with DOM lines) until the grid is `target` tall.
+  private growTo(target: number): void {
+    while (this.grid.length < target) {
+      this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
       const el = document.createElement("div");
       el.className = "agentty-line";
       this.live.appendChild(el);
       this.lineEls.push(el);
-      this.paintLine(r);
+      this.paintLine(this.grid.length - 1);
     }
-    this.updateBlankHiding();
-  }
-
-  // Hide the run of trailing blank lines (and leading blank lines) so content
-  // sits flush, without destroying the stable line array. Uses a CSS class
-  // rather than removing DOM nodes, so a later diff can re-reveal a row.
-  private updateBlankHiding(): void {
-    const last = this.lastContentRow();
-    const first = this.firstContentRow(last);
-    for (let r = 0; r < this.rows; r++) {
-      const el = this.lineEls[r];
-      if (!el) continue;
-      if (r < first || r > last) el.classList.add("agentty-hidden");
-      else el.classList.remove("agentty-hidden");
-    }
-  }
-
-  // Index of the last row containing any non-blank cell (>= 0). Returns 0 for
-  // an all-blank grid so we always have at least one line.
-  private lastContentRow(): number {
-    for (let r = this.rows - 1; r >= 0; r--) {
-      const row = this.grid[r];
-      for (let c = 0; c < this.cols; c++)
-        if (row[c].ch !== " " || row[c].style !== 0) return r;
-    }
-    return 0;
-  }
-
-  // First row (from the top) that has content, but never past `last`.
-  private firstContentRow(last: number): number {
-    for (let r = 0; r <= last; r++) {
-      const row = this.grid[r];
-      for (let c = 0; c < this.cols; c++)
-        if (row[c].ch !== " " || row[c].style !== 0) return r;
-    }
-    return last;
   }
 
   private clearLive(): void {
@@ -305,7 +293,6 @@ class Renderer {
       touched.add(run.row);
     }
     for (const r of touched) this.paintLine(r);
-    this.updateBlankHiding();
   }
 
   // Freeze the top `count` live rows into frozen history, then repaint the live
@@ -314,18 +301,18 @@ class Renderer {
   private commit(count: number, runs: CellRun[]): void {
     const n = Math.max(0, Math.min(count, this.rows));
     if (n > 0) {
-      // Freeze the top n grid rows into permanent history.
+      // Freeze the top n live rows into permanent history (home-marker bump):
+      // move their content to the history container and drop them from live.
       for (let r = 0; r < n; r++)
         this.history.appendChild(this.renderFrozenLine(r));
-      // Scroll the live grid up by n; blank the newly-exposed bottom rows.
+      for (let r = 0; r < n; r++) this.lineEls[r].remove();
+      this.lineEls.splice(0, n);
       this.grid.splice(0, n);
-      for (let r = 0; r < n; r++)
-        this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
-      // Repaint every live line in place (stable line array, no rebuild).
+      this.rows -= n; // live region shrank by n
+      // Repaint the remaining live lines (their row indices shifted up by n).
       for (let r = 0; r < this.rows; r++) this.paintLine(r);
     }
     if (runs.length > 0) this.paintRuns(runs);
-    this.updateBlankHiding();
 
     const MAX_HISTORY = 10000;
     while (this.history.childElementCount > MAX_HISTORY)
