@@ -283,10 +283,25 @@ class Renderer {
       if (run.row < 0 || run.row >= this.rows) continue;
       const row = this.grid[run.row];
       const chars = Array.from(run.text); // codepoint-aware
-      for (let k = 0; k < chars.length && run.col + k < this.cols; k++) {
-        const cell = row[run.col + k];
-        cell.ch = chars[k];
-        cell.style = run.style;
+      // maya addresses columns by DISPLAY WIDTH: a wide glyph (CJK/emoji)
+      // occupies 2 columns but is one codepoint, and the emitter advances the
+      // next run's `col` by 2. So we must advance by each char's width, not by
+      // codepoint index, or every run after a wide char drifts left and
+      // overlaps (the ghosting bug). The trailing half-column gets an empty
+      // marker cell so it isn't painted by a later same-row run.
+      let col = run.col;
+      for (let k = 0; k < chars.length && col < this.cols; k++) {
+        const ch = chars[k];
+        row[col].ch = ch;
+        row[col].style = run.style;
+        const wide = charWidth(ch) === 2;
+        if (wide && col + 1 < this.cols) {
+          // Mark the trailing half so paintLine skips it (the wide glyph itself
+          // already renders 2 columns wide in a monospace font).
+          row[col + 1].ch = "";
+          row[col + 1].style = run.style;
+        }
+        col += wide ? 2 : 1;
       }
       // Painted a row outside the currently-materialised window (content grew
       // past the bottom, or appeared above the trimmed top) → rebuild.
@@ -358,7 +373,9 @@ class Renderer {
       let text = "";
       const start = c;
       while (c < this.cols && row[c].style === sid) {
-        text += row[c].ch;
+        // Empty string = trailing half of a wide glyph; the glyph itself
+        // already spans 2 columns, so append nothing (don't widen the run).
+        if (row[c].ch !== "") text += row[c].ch;
         c++;
       }
       // Trailing all-default run: skip if it's just blanks to the EOL.
@@ -496,6 +513,32 @@ function b64(bytes: Uint8Array): string {
   let s = "";
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s);
+}
+
+// Display width of a single character (grapheme's first code point): 2 for
+// East-Asian-wide and emoji, 1 otherwise, 0 for combining marks. Mirrors the
+// wcwidth-style logic maya uses to lay out cells, so our column tracking stays
+// in lockstep with the emitter. Box-drawing (U+2500..257F) is width 1.
+function charWidth(ch: string): number {
+  const cp = ch.codePointAt(0);
+  if (cp === undefined) return 1;
+  // Combining marks / zero-width.
+  if (cp === 0x200b || (cp >= 0x0300 && cp <= 0x036f) || cp === 0xfe0f) return 0;
+  const wide =
+    (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+    (cp >= 0x2e80 && cp <= 0x303e) || // CJK radicals, Kangxi
+    (cp >= 0x3041 && cp <= 0x33ff) || // Hiragana … CJK symbols
+    (cp >= 0x3400 && cp <= 0x4dbf) || // CJK Ext A
+    (cp >= 0x4e00 && cp <= 0x9fff) || // CJK Unified
+    (cp >= 0xa000 && cp <= 0xa4cf) || // Yi
+    (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul Syllables
+    (cp >= 0xf900 && cp <= 0xfaff) || // CJK Compat
+    (cp >= 0xfe30 && cp <= 0xfe4f) || // CJK Compat Forms
+    (cp >= 0xff00 && cp <= 0xff60) || // Fullwidth Forms
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) || // emoji & pictographs
+    (cp >= 0x20000 && cp <= 0x3fffd); // CJK Ext B+
+  return wide ? 2 : 1;
 }
 
 // ── boot ───────────────────────────────────────────────────────────────────────
