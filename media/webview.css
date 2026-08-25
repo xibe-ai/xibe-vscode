@@ -51,6 +51,12 @@ body {
   position: relative;
 }
 
+/* Blank leading/trailing lines: collapse them so content sits flush without
+   destroying the stable 1:1 line array (a later diff can un-hide the row). */
+.agentty-line.agentty-hidden {
+  display: none;
+}
+
 .agentty-frozen {
   /* committed scrollback — visually identical, just never repainted */
 }

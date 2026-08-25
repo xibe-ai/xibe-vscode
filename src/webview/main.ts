@@ -100,7 +100,6 @@ class Renderer {
   private rows = 24;
   private grid: Cell[][] = []; // live region cells [row][col]
   private lineEls: HTMLDivElement[] = [];
-  private liveTop = 0; // grid row that lineEls[0] corresponds to (leading blanks trimmed)
 
   private cellW = 8;
   private cellH = 17;
@@ -160,7 +159,7 @@ class Renderer {
   private renderCursor(): void {
     for (const el of this.lineEls) el.classList.remove("agentty-hascursor");
     if (!this.cursor.visible) return;
-    const el = this.lineEls[this.cursor.row - this.liveTop];
+    const el = this.lineEls[this.cursor.row];
     if (!el) return;
     el.classList.add("agentty-hascursor");
     el.style.setProperty("--cursor-col", String(this.cursor.col));
@@ -218,43 +217,38 @@ class Renderer {
   }
 
   // ── live-region model ───────────────────────────────────────────────────────
+  // A STABLE 1:1 mapping: one <div> per grid row, always `this.rows` of them,
+  // painted in place. Diffs patch individual rows; nothing is destroyed or
+  // re-indexed mid-stream (the churn that made text disappear). Trailing blank
+  // lines are hidden via a class so the composer sits at the visual bottom.
   private allocLive(): void {
     this.grid = Array.from({ length: this.rows }, () =>
       Array.from({ length: this.cols }, () => ({ ...BLANK }))
     );
-    this.rebuildLiveDom();
-  }
-
-  // Rebuild the live DOM to cover exactly the rows that have content. agentty's
-  // inline mode uses a very tall surface (e.g. 500 rows) but paints only a
-  // handful near the composer, so materialising every row would bury the
-  // content under hundreds of blank lines (the "blank panel" bug). We render
-  // rows [firstNonEmpty .. lastNonEmpty] — trimming the leading blank padding
-  // too, so with bottom-anchored flex the content sits flush at the bottom
-  // like a terminal.
-  private rebuildLiveDom(): void {
-    const last = this.lastContentRow();
-    const first = this.firstContentRow(last);
-    this.liveTop = first;
     this.live.textContent = "";
     this.lineEls = [];
-    for (let r = first; r <= last; r++) {
+    for (let r = 0; r < this.rows; r++) {
       const el = document.createElement("div");
       el.className = "agentty-line";
       this.live.appendChild(el);
       this.lineEls.push(el);
       this.paintLine(r);
     }
+    this.updateBlankHiding();
   }
 
-  // First row (from the top) that has content, but never past `last`.
-  private firstContentRow(last: number): number {
-    for (let r = 0; r <= last; r++) {
-      const row = this.grid[r];
-      for (let c = 0; c < this.cols; c++)
-        if (row[c].ch !== " " || row[c].style !== 0) return r;
+  // Hide the run of trailing blank lines (and leading blank lines) so content
+  // sits flush, without destroying the stable line array. Uses a CSS class
+  // rather than removing DOM nodes, so a later diff can re-reveal a row.
+  private updateBlankHiding(): void {
+    const last = this.lastContentRow();
+    const first = this.firstContentRow(last);
+    for (let r = 0; r < this.rows; r++) {
+      const el = this.lineEls[r];
+      if (!el) continue;
+      if (r < first || r > last) el.classList.add("agentty-hidden");
+      else el.classList.remove("agentty-hidden");
     }
-    return last;
   }
 
   // Index of the last row containing any non-blank cell (>= 0). Returns 0 for
@@ -268,6 +262,16 @@ class Renderer {
     return 0;
   }
 
+  // First row (from the top) that has content, but never past `last`.
+  private firstContentRow(last: number): number {
+    for (let r = 0; r <= last; r++) {
+      const row = this.grid[r];
+      for (let c = 0; c < this.cols; c++)
+        if (row[c].ch !== " " || row[c].style !== 0) return r;
+    }
+    return last;
+  }
+
   private clearLive(): void {
     for (const row of this.grid)
       for (const cell of row) {
@@ -278,17 +282,14 @@ class Renderer {
   }
 
   private paintRuns(runs: CellRun[]): void {
-    let outside = false;
+    const touched = new Set<number>();
     for (const run of runs) {
       if (run.row < 0 || run.row >= this.rows) continue;
       const row = this.grid[run.row];
       const chars = Array.from(run.text); // codepoint-aware
       // maya addresses columns by DISPLAY WIDTH: a wide glyph (CJK/emoji)
-      // occupies 2 columns but is one codepoint, and the emitter advances the
-      // next run's `col` by 2. So we must advance by each char's width, not by
-      // codepoint index, or every run after a wide char drifts left and
-      // overlaps (the ghosting bug). The trailing half-column gets an empty
-      // marker cell so it isn't painted by a later same-row run.
+      // occupies 2 columns but is one codepoint. Advance by each char's width
+      // so runs after a wide glyph don't drift left and overlap.
       let col = run.col;
       for (let k = 0; k < chars.length && col < this.cols; k++) {
         const ch = chars[k];
@@ -296,27 +297,15 @@ class Renderer {
         row[col].style = run.style;
         const wide = charWidth(ch) === 2;
         if (wide && col + 1 < this.cols) {
-          // Mark the trailing half so paintLine skips it (the wide glyph itself
-          // already renders 2 columns wide in a monospace font).
-          row[col + 1].ch = "";
+          row[col + 1].ch = ""; // trailing half; paintLine skips it
           row[col + 1].style = run.style;
         }
         col += wide ? 2 : 1;
       }
-      // Painted a row outside the currently-materialised window (content grew
-      // past the bottom, or appeared above the trimmed top) → rebuild.
-      if (run.row < this.liveTop || run.row >= this.liveTop + this.lineEls.length)
-        outside = true;
+      touched.add(run.row);
     }
-    if (outside) {
-      this.rebuildLiveDom();
-    } else {
-      const touched = new Set<number>();
-      for (const run of runs)
-        if (run.row >= this.liveTop && run.row < this.liveTop + this.lineEls.length)
-          touched.add(run.row);
-      for (const r of touched) this.paintLine(r);
-    }
+    for (const r of touched) this.paintLine(r);
+    this.updateBlankHiding();
   }
 
   // Freeze the top `count` live rows into frozen history, then repaint the live
@@ -325,44 +314,49 @@ class Renderer {
   private commit(count: number, runs: CellRun[]): void {
     const n = Math.max(0, Math.min(count, this.rows));
     if (n > 0) {
-      // Append the top n grid rows (that have content) to frozen history.
-      for (let r = 0; r < n; r++) {
-        const line = this.renderFrozenLine(r);
-        if (line) this.history.appendChild(line);
-      }
+      // Freeze the top n grid rows into permanent history.
+      for (let r = 0; r < n; r++)
+        this.history.appendChild(this.renderFrozenLine(r));
       // Scroll the live grid up by n; blank the newly-exposed bottom rows.
       this.grid.splice(0, n);
       for (let r = 0; r < n; r++)
         this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
+      // Repaint every live line in place (stable line array, no rebuild).
+      for (let r = 0; r < this.rows; r++) this.paintLine(r);
     }
     if (runs.length > 0) this.paintRuns(runs);
-    // A commit changes the whole live extent; rebuild to be safe + cheap here.
-    this.rebuildLiveDom();
+    this.updateBlankHiding();
 
     const MAX_HISTORY = 10000;
     while (this.history.childElementCount > MAX_HISTORY)
       this.history.firstElementChild?.remove();
   }
 
-  // Render grid row `r` as a standalone frozen history line.
+  // Render grid row `r` as a standalone frozen history line (coalesced spans).
   private renderFrozenLine(r: number): HTMLDivElement {
     const el = document.createElement("div");
     el.className = "agentty-line agentty-frozen";
-    // Reuse the same coalescing paint against a detached element by pointing
-    // the line map at it for one paintLine call.
-    const saved = this.liveTop;
-    const savedEls = this.lineEls;
-    this.liveTop = r;
-    this.lineEls = [el];
-    this.paintLine(r);
-    this.lineEls = savedEls;
-    this.liveTop = saved;
+    const row = this.grid[r];
+    let c = 0;
+    while (c < this.cols) {
+      const sid = row[c].style;
+      let text = "";
+      while (c < this.cols && row[c].style === sid) {
+        if (row[c].ch !== "") text += row[c].ch;
+        c++;
+      }
+      const span = document.createElement("span");
+      span.className = "agentty-cell";
+      this.applyStyle(span, sid);
+      span.textContent = text;
+      el.appendChild(span);
+    }
     return el;
   }
 
   // ── DOM painting ────────────────────────────────────────────────────────────
   private paintLine(r: number): void {
-    const el = this.lineEls[r - this.liveTop];
+    const el = this.lineEls[r];
     if (!el) return;
     const row = this.grid[r];
     // Coalesce adjacent same-style cells into one span (far fewer DOM nodes).
