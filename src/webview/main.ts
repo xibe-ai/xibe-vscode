@@ -104,6 +104,8 @@ class Renderer {
   private cellW = 8;
   private cellH = 17;
   private cursor: Cursor = { row: 0, col: 0, visible: false };
+  private stickToBottom = true; // auto-scroll to newest unless user scrolled up
+  private suppressScrollEvent = false;
 
   private fedBytes = 0;
   private fedOps = 0;
@@ -393,11 +395,21 @@ class Renderer {
   }
 
   private scrollToBottom(): void {
-    // Only autoscroll if the user is already near the bottom (don't yank them
-    // back while they're reading scrollback).
-    const nearBottom =
-      this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight < 40;
-    if (nearBottom) this.root.scrollTop = this.root.scrollHeight;
+    // Keep the newest content (the composer) in view. We "stick" to the bottom
+    // unless the user has deliberately scrolled up to read history; any new
+    // frame while stuck snaps back to the bottom. rAF so we measure after the
+    // DOM/layout for this frame has settled (otherwise scrollHeight is stale
+    // and the composer creeps below the fold as content grows).
+    if (!this.stickToBottom) return;
+    requestAnimationFrame(() => {
+      this.suppressScrollEvent = true;
+      this.root.scrollTop = this.root.scrollHeight;
+      // Clear on the next tick so the scroll event our write triggers is
+      // ignored, but genuine user scrolls right after are honoured.
+      setTimeout(() => {
+        this.suppressScrollEvent = false;
+      }, 0);
+    });
   }
 
   // ── cell measurement ────────────────────────────────────────────────────────
@@ -431,6 +443,18 @@ class Renderer {
       }
     });
     this.root.addEventListener("mousedown", () => this.root.focus());
+
+    // Track whether the user has scrolled away from the bottom. While stuck to
+    // the bottom, new frames auto-scroll (composer stays visible). If the user
+    // scrolls up to read history, stop auto-scrolling until they return to the
+    // bottom. Our own programmatic scrolls set suppressScrollEvent so they
+    // don't count as user intent.
+    this.root.addEventListener("scroll", () => {
+      if (this.suppressScrollEvent) return;
+      const dist =
+        this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight;
+      this.stickToBottom = dist < 24;
+    });
   }
 
   private installResize(): void {
