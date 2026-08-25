@@ -91,6 +91,7 @@ const BLANK: Cell = { ch: " ", style: 0 };
 
 class Renderer {
   private root: HTMLElement;
+  private content: HTMLElement; // flex child pinned to the bottom
   private history: HTMLElement; // committed scrollback (append-only)
   private live: HTMLElement; // the live region
 
@@ -99,6 +100,7 @@ class Renderer {
   private rows = 24;
   private grid: Cell[][] = []; // live region cells [row][col]
   private lineEls: HTMLDivElement[] = [];
+  private liveTop = 0; // grid row that lineEls[0] corresponds to (leading blanks trimmed)
 
   private cellW = 8;
   private cellH = 17;
@@ -110,11 +112,14 @@ class Renderer {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    this.content = document.createElement("div");
+    this.content.className = "agentty-content";
     this.history = document.createElement("div");
     this.history.className = "agentty-history";
     this.live = document.createElement("div");
     this.live.className = "agentty-live";
-    root.append(this.history, this.live);
+    this.content.append(this.history, this.live);
+    root.append(this.content);
     this.measureCell();
     this.allocLive();
     this.installInput();
@@ -155,7 +160,7 @@ class Renderer {
   private renderCursor(): void {
     for (const el of this.lineEls) el.classList.remove("agentty-hascursor");
     if (!this.cursor.visible) return;
-    const el = this.lineEls[this.cursor.row];
+    const el = this.lineEls[this.cursor.row - this.liveTop];
     if (!el) return;
     el.classList.add("agentty-hascursor");
     el.style.setProperty("--cursor-col", String(this.cursor.col));
@@ -224,18 +229,32 @@ class Renderer {
   // inline mode uses a very tall surface (e.g. 500 rows) but paints only a
   // handful near the composer, so materialising every row would bury the
   // content under hundreds of blank lines (the "blank panel" bug). We render
-  // rows [0 .. lastNonEmpty] and no further.
+  // rows [firstNonEmpty .. lastNonEmpty] — trimming the leading blank padding
+  // too, so with bottom-anchored flex the content sits flush at the bottom
+  // like a terminal.
   private rebuildLiveDom(): void {
     const last = this.lastContentRow();
+    const first = this.firstContentRow(last);
+    this.liveTop = first;
     this.live.textContent = "";
     this.lineEls = [];
-    for (let r = 0; r <= last; r++) {
+    for (let r = first; r <= last; r++) {
       const el = document.createElement("div");
       el.className = "agentty-line";
       this.live.appendChild(el);
       this.lineEls.push(el);
       this.paintLine(r);
     }
+  }
+
+  // First row (from the top) that has content, but never past `last`.
+  private firstContentRow(last: number): number {
+    for (let r = 0; r <= last; r++) {
+      const row = this.grid[r];
+      for (let c = 0; c < this.cols; c++)
+        if (row[c].ch !== " " || row[c].style !== 0) return r;
+    }
+    return last;
   }
 
   // Index of the last row containing any non-blank cell (>= 0). Returns 0 for
@@ -259,7 +278,7 @@ class Renderer {
   }
 
   private paintRuns(runs: CellRun[]): void {
-    let grew = false;
+    let outside = false;
     for (const run of runs) {
       if (run.row < 0 || run.row >= this.rows) continue;
       const row = this.grid[run.row];
@@ -269,51 +288,66 @@ class Renderer {
         cell.ch = chars[k];
         cell.style = run.style;
       }
-      // Row painted beyond the materialised DOM — the surface's content grew.
-      if (run.row >= this.lineEls.length) grew = true;
+      // Painted a row outside the currently-materialised window (content grew
+      // past the bottom, or appeared above the trimmed top) → rebuild.
+      if (run.row < this.liveTop || run.row >= this.liveTop + this.lineEls.length)
+        outside = true;
     }
-    if (grew) {
-      // Content extent expanded past our rendered lines; rebuild to cover it.
+    if (outside) {
       this.rebuildLiveDom();
     } else {
       const touched = new Set<number>();
       for (const run of runs)
-        if (run.row >= 0 && run.row < this.lineEls.length) touched.add(run.row);
+        if (run.row >= this.liveTop && run.row < this.liveTop + this.lineEls.length)
+          touched.add(run.row);
       for (const r of touched) this.paintLine(r);
     }
   }
 
   // Freeze the top `count` live rows into frozen history, then repaint the live
-  // region with the frame's runs. The committed lines' rendered HTML is moved
-  // (not cloned) into history; the live region is then rebuilt for the new top.
+  // region with the frame's runs. Committed rows scroll off the top into
+  // permanent scrollback (maya's home-marker bump).
   private commit(count: number, runs: CellRun[]): void {
     const n = Math.max(0, Math.min(count, this.rows));
-    for (let r = 0; r < n; r++) {
-      // Snapshot the current top line into history as a frozen copy.
-      const frozen = this.lineEls[r].cloneNode(true) as HTMLDivElement;
-      frozen.className = "agentty-line agentty-frozen";
-      this.history.appendChild(frozen);
-    }
-    // The committed rows scroll off the top: shift the live grid up by n and
-    // blank the newly-exposed bottom rows, then repaint. This mirrors maya's
-    // home-marker bump (the top n live rows became permanent history).
     if (n > 0) {
+      // Append the top n grid rows (that have content) to frozen history.
+      for (let r = 0; r < n; r++) {
+        const line = this.renderFrozenLine(r);
+        if (line) this.history.appendChild(line);
+      }
+      // Scroll the live grid up by n; blank the newly-exposed bottom rows.
       this.grid.splice(0, n);
       for (let r = 0; r < n; r++)
         this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
-      for (let r = 0; r < this.rows; r++) this.paintLine(r);
     }
     if (runs.length > 0) this.paintRuns(runs);
+    // A commit changes the whole live extent; rebuild to be safe + cheap here.
+    this.rebuildLiveDom();
 
-    // Bound history so a very long session doesn't grow unbounded.
     const MAX_HISTORY = 10000;
     while (this.history.childElementCount > MAX_HISTORY)
       this.history.firstElementChild?.remove();
   }
 
+  // Render grid row `r` as a standalone frozen history line.
+  private renderFrozenLine(r: number): HTMLDivElement {
+    const el = document.createElement("div");
+    el.className = "agentty-line agentty-frozen";
+    // Reuse the same coalescing paint against a detached element by pointing
+    // the line map at it for one paintLine call.
+    const saved = this.liveTop;
+    const savedEls = this.lineEls;
+    this.liveTop = r;
+    this.lineEls = [el];
+    this.paintLine(r);
+    this.lineEls = savedEls;
+    this.liveTop = saved;
+    return el;
+  }
+
   // ── DOM painting ────────────────────────────────────────────────────────────
   private paintLine(r: number): void {
-    const el = this.lineEls[r];
+    const el = this.lineEls[r - this.liveTop];
     if (!el) return;
     const row = this.grid[r];
     // Coalesce adjacent same-style cells into one span (far fewer DOM nodes).

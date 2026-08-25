@@ -24,6 +24,20 @@ body {
   /* Cells are laid out row-by-row; whitespace is significant. */
   white-space: pre;
   cursor: text;
+  /* Terminal-style: content sits at the BOTTOM and grows upward. A flex
+     column whose single child (the content wrapper) is pushed to the end
+     keeps the newest output pinned to the bottom edge when it doesn't fill
+     the viewport; once it overflows, the wrapper scrolls normally. */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+/* The scrollable content column (history + live) that flex pins to bottom. */
+.agentty-content {
+  display: block;
+  flex: 0 0 auto;
+  min-height: min-content;
 }
 
 .agentty-history,
