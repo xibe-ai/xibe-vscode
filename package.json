@@ -1,0 +1,102 @@
+{
+  "name": "agentty-vscode",
+  "displayName": "agentty",
+  "description": "Native agentty coding agent, rendered as its own grid UI inside VS Code (not a terminal, not ACP).",
+  "version": "0.1.0",
+  "publisher": "1ay1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1ay1/agentty-vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentty",
+          "title": "agentty",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentty": [
+        {
+          "type": "webview",
+          "id": "agentty.panel",
+          "name": "agentty"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "agentty.focus",
+        "title": "agentty: Focus Panel"
+      },
+      {
+        "command": "agentty.restart",
+        "title": "agentty: Restart Agent"
+      },
+      {
+        "command": "agentty.sendSelection",
+        "title": "agentty: Send Selection to Agent"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "agentty.sendSelection",
+          "when": "editorHasSelection",
+          "group": "agentty"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "agentty",
+      "properties": {
+        "agentty.binaryPath": {
+          "type": "string",
+          "default": "agentty",
+          "description": "Path to the agentty binary. Defaults to `agentty` on PATH."
+        },
+        "agentty.followAlong": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open files the agent touches (its OSC 5379 hint) in the editor as it works."
+        },
+        "agentty.fontFamily": {
+          "type": "string",
+          "default": "",
+          "description": "Font family for the agentty grid. Empty = inherit VS Code's editor font."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "vscode:prepublish": "node esbuild.mjs --production"
+  },
+  "dependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.23.0",
+    "typescript": "^5.5.0"
+  },
+  "allowScripts": {
+    "@homebridge/node-pty-prebuilt-multiarch@0.12.0": true,
+    "esbuild@0.23.1": true
+  }
+}

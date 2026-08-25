@@ -1,0 +1,277 @@
+// extension.ts — the VS Code extension host side.
+//
+// Responsibilities (mirrors agentty-mode/agentty-agent.el):
+//   • Spawn agentty in a real pty with AGENTTY_HOST=vscode, so it emits the
+//     binary grid protocol instead of ANSI.
+//   • Host a WebviewView that renders the grid natively (src/webview) and
+//     bridge pty<->webview: raw bytes down, keystrokes + resize up.
+//   • Intercept the OSC 5379 file-open hint and open that file in a real
+//     editor tab (follow-along).
+//
+// node-pty is a native module and stays external; the grid DECODING happens in
+// the webview (co-located with the renderer + style table), so here we just
+// pump bytes.
+
+import * as vscode from "vscode";
+import * as path from "path";
+import * as os from "os";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+type IPty = import("@homebridge/node-pty-prebuilt-multiarch").IPty;
+
+function loadPty() {
+  // Loaded lazily so a missing native module surfaces a clear error instead of
+  // failing activation.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  return require("@homebridge/node-pty-prebuilt-multiarch") as typeof import("@homebridge/node-pty-prebuilt-multiarch");
+}
+
+class AgenttyPanel implements vscode.WebviewViewProvider {
+  public static readonly viewId = "agentty.panel";
+
+  private view?: vscode.WebviewView;
+  private pty?: IPty;
+  private followAlong = true;
+
+  constructor(private readonly ctx: vscode.ExtensionContext) {}
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.view = view;
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [this.ctx.extensionUri],
+    };
+    view.webview.html = this.html(view.webview);
+
+    // Messages from the webview: input keystrokes, resize, ready.
+    view.webview.onDidReceiveMessage((msg) => this.onWebviewMessage(msg));
+
+    // Tear down the pty when the view goes away; respawn on re-resolve.
+    view.onDidDispose(() => this.killPty());
+
+    this.startAgent();
+  }
+
+  private cfg() {
+    return vscode.workspace.getConfiguration("agentty");
+  }
+
+  private workspaceCwd(): string {
+    const folders = vscode.workspace.workspaceFolders;
+    return folders && folders.length > 0
+      ? folders[0].uri.fsPath
+      : os.homedir();
+  }
+
+  private startAgent(): void {
+    this.killPty();
+    this.followAlong = this.cfg().get<boolean>("followAlong", true);
+    const bin = this.cfg().get<string>("binaryPath", "agentty") || "agentty";
+
+    let ptyMod;
+    try {
+      ptyMod = loadPty();
+    } catch (e) {
+      this.postToWebview({
+        type: "fatal",
+        text:
+          "Failed to load node-pty native module. Run `npm install` in the " +
+          "extension folder, or install a matching prebuilt.\n" +
+          String(e),
+      });
+      return;
+    }
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTTY_HOST: "vscode",
+      TERM: "xterm-256color",
+      // Make sure agentty knows the workspace root even if launched elsewhere.
+      AGENTTY_WORKSPACE: this.workspaceCwd(),
+    };
+
+    try {
+      this.pty = ptyMod.spawn(bin, [], {
+        name: "xterm-256color",
+        cols: 80,
+        rows: 24,
+        cwd: this.workspaceCwd(),
+        env,
+      });
+    } catch (e) {
+      this.postToWebview({
+        type: "fatal",
+        text:
+          `Failed to launch agentty ("${bin}"). Set agentty.binaryPath in ` +
+          `settings, or ensure agentty is on PATH.\n` +
+          String(e),
+      });
+      return;
+    }
+
+    // Pump pty output → webview as raw bytes (base64 so binary survives JSON).
+    this.pty.onData((data: string) => {
+      // node-pty gives us a "binary" latin1 string; convert to raw bytes.
+      const bytes = Buffer.from(data, "binary");
+      this.postToWebview({ type: "data", b64: bytes.toString("base64") });
+    });
+
+    this.pty.onExit(({ exitCode }) => {
+      this.postToWebview({ type: "exit", code: exitCode });
+      this.pty = undefined;
+    });
+  }
+
+  private onWebviewMessage(msg: any): void {
+    switch (msg?.type) {
+      case "ready":
+        // Webview mounted; it will send an initial resize next.
+        break;
+      case "input":
+        // Keystrokes (already encoded as the bytes agentty expects).
+        if (this.pty && typeof msg.data === "string") {
+          this.pty.write(Buffer.from(msg.data, "base64").toString("binary"));
+        }
+        break;
+      case "resize":
+        if (this.pty && msg.cols > 0 && msg.rows > 0) {
+          try {
+            this.pty.resize(msg.cols, msg.rows);
+          } catch {
+            /* pty may have exited */
+          }
+        }
+        break;
+      case "follow":
+        // The webview decoded an OSC 5379 hint and forwarded its JSON.
+        if (this.followAlong && typeof msg.json === "string") {
+          this.handleFollow(msg.json);
+        }
+        break;
+    }
+  }
+
+  private async handleFollow(json: string): Promise<void> {
+    let ev: any;
+    try {
+      ev = JSON.parse(json);
+    } catch {
+      return;
+    }
+    if (ev?.event !== "file" || typeof ev.path !== "string") return;
+    let fsPath = ev.path as string;
+    if (!path.isAbsolute(fsPath)) {
+      fsPath = path.join(this.workspaceCwd(), fsPath);
+    }
+    try {
+      const uri = vscode.Uri.file(fsPath);
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const editor = await vscode.window.showTextDocument(doc, {
+        preview: true,
+        preserveFocus: true,
+        viewColumn: vscode.ViewColumn.One,
+      });
+      if (typeof ev.line === "number" && ev.line > 0) {
+        const line = Math.max(0, ev.line - 1);
+        const pos = new vscode.Position(line, 0);
+        editor.selection = new vscode.Selection(pos, pos);
+        editor.revealRange(
+          new vscode.Range(pos, pos),
+          vscode.TextEditorRevealType.InCenterIfOutsideViewport
+        );
+      }
+    } catch {
+      /* file may not exist yet (a pending write) — ignore */
+    }
+  }
+
+  private postToWebview(msg: unknown): void {
+    this.view?.webview.postMessage(msg);
+  }
+
+  private killPty(): void {
+    if (this.pty) {
+      try {
+        this.pty.kill();
+      } catch {
+        /* already dead */
+      }
+      this.pty = undefined;
+    }
+  }
+
+  public restart(): void {
+    this.startAgent();
+  }
+
+  public sendText(text: string): void {
+    if (this.pty) this.pty.write(text);
+  }
+
+  private html(webview: vscode.Webview): string {
+    const nonce = getNonce();
+    const scriptUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.ctx.extensionUri, "dist", "webview.js")
+    );
+    const styleUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.ctx.extensionUri, "media", "webview.css")
+    );
+    const fontFamily = this.cfg().get<string>("fontFamily", "") || "";
+    return /* html */ `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link href="${styleUri}" rel="stylesheet" />
+  <style nonce="${nonce}">
+    :root { --agentty-font: ${
+      fontFamily ? JSON.stringify(fontFamily) : "var(--vscode-editor-font-family)"
+    }; }
+  </style>
+</head>
+<body>
+  <div id="agentty-grid" tabindex="0"></div>
+  <script nonce="${nonce}" src="${scriptUri}"></script>
+</body>
+</html>`;
+  }
+}
+
+function getNonce(): string {
+  let text = "";
+  const chars =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  for (let i = 0; i < 32; i++)
+    text += chars.charAt(Math.floor(Math.random() * chars.length));
+  return text;
+}
+
+export function activate(ctx: vscode.ExtensionContext): void {
+  const panel = new AgenttyPanel(ctx);
+  ctx.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(AgenttyPanel.viewId, panel, {
+      webviewOptions: { retainContextWhenHidden: true },
+    })
+  );
+
+  ctx.subscriptions.push(
+    vscode.commands.registerCommand("agentty.focus", () => {
+      vscode.commands.executeCommand("agentty.panel.focus");
+    }),
+    vscode.commands.registerCommand("agentty.restart", () => panel.restart()),
+    vscode.commands.registerCommand("agentty.sendSelection", () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!ed) return;
+      const sel = ed.document.getText(ed.selection);
+      if (!sel) return;
+      const rel = vscode.workspace.asRelativePath(ed.document.uri);
+      panel.sendText(`Look at @${rel}:\n\`\`\`\n${sel}\n\`\`\`\n`);
+    })
+  );
+}
+
+export function deactivate(): void {
+  /* pty is torn down via view.onDidDispose */
+}

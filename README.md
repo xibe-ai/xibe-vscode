@@ -1,0 +1,83 @@
+# agentty-vscode
+
+**Native [agentty](https://github.com/1ay1/agentty) inside VS Code** — the real
+agentty UI, rendered as its own cell grid in a panel. Not a terminal-in-a-box,
+not ACP: agentty paints itself natively into the editor, exactly like the
+[Emacs `agentty-mode`](https://github.com/1ay1/agentty-mode) does.
+
+## How it works
+
+VS Code is the one mainstream editor where this is both possible and clean,
+because its extensions run in a **real Node process** (so they can spawn a pty)
+and can host a **Webview** (a full browser context you control). That's the same
+two ingredients the Emacs module needed — a process and a rendering surface.
+
+```
+┌───────────────────────── VS Code ─────────────────────────┐
+│  Extension host (Node)              Webview (browser)      │
+│  ┌───────────────┐  raw bytes  ┌───────────────────────┐  │
+│  │  node-pty     │ ──────────▶ │  GridDecoder (grid.ts) │  │
+│  │  spawn        │             │        │               │  │
+│  │  agentty      │ ◀────────── │  cell-grid renderer    │  │
+│  │  HOST=vscode  │  keystrokes │  (VS Code theme CSS)   │  │
+│  └───────┬───────┘  + resize   └───────────────────────┘  │
+│          │ OSC 5379 (file hint)                            │
+│          ▼                                                 │
+│   open file in a real editor tab (follow-along)            │
+└────────────────────────────────────────────────────────────┘
+```
+
+1. The extension spawns `agentty` in a pty with **`AGENTTY_HOST=vscode`**.
+   agentty detects that and switches maya's render backend from ANSI to the
+   **binary grid protocol** — length-prefixed APC frames of a style table +
+   absolute-addressed cell runs (see `maya/include/maya/render/grid_emit.hpp`).
+2. Raw pty bytes are forwarded to the webview, where **`grid.ts`** (a faithful
+   TypeScript port of the protocol) decodes them into cell ops.
+3. The webview paints those cells into a DOM grid styled with **VS Code theme
+   variables** (`--vscode-terminal-ansi*`, editor font, etc.), so it matches
+   the user's theme. No terminal emulator, no ANSI reparse.
+4. Keystrokes and panel resize flow back up to the pty, so agentty's own layout
+   tracks the panel exactly.
+5. When agentty touches a file it emits a private **OSC 5379** hint; the
+   extension opens that file in a real editor tab (**follow-along**), turning
+   the agent from a chat box into something that drives the editor.
+
+## Requirements
+
+- The `agentty` binary on your `PATH` (or set `agentty.binaryPath`), built from
+  a revision that recognises `AGENTTY_HOST=vscode`.
+- VS Code 1.90+.
+
+## Develop
+
+```sh
+npm install          # installs deps incl. the node-pty prebuilt
+npm run build        # bundle extension + webview into dist/
+# then: F5 in VS Code (or “Install Dev Extension” → this folder)
+```
+
+`capture.mjs` is a dev helper that records real grid frames from the agentty
+binary for offline decoder testing:
+
+```sh
+node capture.mjs /path/to/agentty   # writes /tmp/agentty-grid-capture.bin
+```
+
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `agentty.binaryPath` | `agentty` | Path to the agentty binary. |
+| `agentty.followAlong` | `true` | Open files the agent touches as it works. |
+| `agentty.fontFamily` | `""` | Grid font; empty inherits the editor font. |
+
+## Status
+
+Early. The grid decoder is validated byte-for-byte against real agentty output
+(907 cell runs across 22 frames decode with plausible coordinates and correct
+text). Next: cursor rendering, mouse/selection, and richer follow-along
+(diffs → `vscode.diff`).
+
+## License
+
+Apache-2.0

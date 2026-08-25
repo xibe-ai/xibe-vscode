@@ -1,0 +1,66 @@
+/* webview.css — the native agentty grid, styled to match the VS Code theme. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  overflow: hidden;
+}
+
+#agentty-grid {
+  height: 100vh;
+  width: 100vw;
+  overflow-y: auto;
+  overflow-x: hidden;
+  outline: none;
+  padding: 4px 6px;
+  box-sizing: border-box;
+  font-family: var(--agentty-font);
+  font-size: var(--vscode-editor-font-size, 13px);
+  line-height: 1.2;
+  /* Cells are laid out row-by-row; whitespace is significant. */
+  white-space: pre;
+  cursor: text;
+}
+
+.agentty-scrollback,
+.agentty-live {
+  display: block;
+}
+
+.agentty-line {
+  display: block;
+  min-height: 1.2em;
+  white-space: pre;
+}
+
+.agentty-cell {
+  white-space: pre;
+  font-family: inherit;
+}
+
+/* Bell: a brief accent flash of the panel edge. */
+#agentty-grid.agentty-bell {
+  box-shadow: inset 0 0 0 2px var(--vscode-focusBorder);
+}
+
+.agentty-fatal {
+  color: var(--vscode-errorForeground);
+  font-family: var(--agentty-font);
+  white-space: pre-wrap;
+  padding: 8px;
+}
+
+/* Thin, theme-matched scrollbar. */
+#agentty-grid::-webkit-scrollbar {
+  width: 10px;
+}
+#agentty-grid::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background);
+}
+#agentty-grid::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
