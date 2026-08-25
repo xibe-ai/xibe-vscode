@@ -107,6 +107,9 @@ class Renderer {
   private stickToBottom = true; // auto-scroll to newest unless user scrolled up
   private suppressScrollEvent = false;
   private scrollPending = false;
+  private resizeTimer: number | undefined;
+  private lastSentCols = 0;
+  private lastSentRows = 0;
 
   private fedBytes = 0;
   private fedOps = 0;
@@ -472,6 +475,15 @@ class Renderer {
     });
     this.root.addEventListener("mousedown", () => this.root.focus());
 
+    // Focus state drives the cursor style (solid block when focused, hollow
+    // when not — the terminal convention).
+    this.root.addEventListener("focus", () => {
+      this.root.classList.add("agentty-focused");
+    });
+    this.root.addEventListener("blur", () => {
+      this.root.classList.remove("agentty-focused");
+    });
+
     // Track whether the user has scrolled away from the bottom. While stuck to
     // the bottom, new frames auto-scroll (composer stays visible). If the user
     // scrolls up to read history, stop auto-scrolling until they return to the
@@ -486,16 +498,34 @@ class Renderer {
   }
 
   private installResize(): void {
-    const ro = new ResizeObserver(() => this.recomputeSize());
+    const ro = new ResizeObserver(() => this.scheduleResize());
     ro.observe(this.root);
     this.recomputeSize();
   }
 
+  // Debounce resize: dragging the panel edge fires the ResizeObserver rapidly,
+  // and each pty resize makes agentty re-lay-out its whole surface. Wait for
+  // the drag to settle, then send once.
+  private scheduleResize(): void {
+    if (this.resizeTimer !== undefined) clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => {
+      this.resizeTimer = undefined;
+      this.recomputeSize();
+    }, 60);
+  }
+
   private recomputeSize(): void {
+    // Re-measure the cell in case the font/zoom changed.
+    this.measureCell();
     const w = this.root.clientWidth - 12; // padding
     const h = this.root.clientHeight - 8;
     const cols = Math.max(20, Math.floor(w / this.cellW));
     const rows = Math.max(6, Math.floor(h / this.cellH));
+    // Only notify on an actual change — a no-op resize would make agentty
+    // needlessly repaint.
+    if (cols === this.lastSentCols && rows === this.lastSentRows) return;
+    this.lastSentCols = cols;
+    this.lastSentRows = rows;
     vscode.postMessage({ type: "resize", cols, rows });
   }
 
@@ -506,6 +536,28 @@ class Renderer {
     this.root.appendChild(el);
     this.scrollToBottom();
   }
+
+  // agentty exited. Show a clear notice with a clickable Restart button that
+  // asks the extension host to respawn.
+  exited(code: number): void {
+    const box = document.createElement("div");
+    box.className = "agentty-exit";
+    const msg = document.createElement("div");
+    msg.textContent =
+      code === 0
+        ? "agentty exited."
+        : `agentty exited (code ${code}).`;
+    const btn = document.createElement("button");
+    btn.className = "agentty-restart-btn";
+    btn.textContent = "Restart agent";
+    btn.addEventListener("click", () => {
+      box.remove();
+      vscode.postMessage({ type: "restart" });
+    });
+    box.append(msg, btn);
+    this.root.appendChild(box);
+    this.scrollToBottom();
+  }
 }
 
 // ── key encoding ──────────────────────────────────────────────────────────────
@@ -514,31 +566,78 @@ function keyToBytes(e: KeyboardEvent): Uint8Array | null {
     return null;
   const enc = (s: string) => new TextEncoder().encode(s);
 
+  // xterm modifier parameter for CSI sequences: 1 + bitfield(shift=1,alt=2,ctrl=4).
+  const mod =
+    1 + (e.shiftKey ? 1 : 0) + (e.altKey ? 2 : 0) + (e.ctrlKey ? 4 : 0);
+
+  // Arrows / Home / End: CSI with an optional modifier parameter. agentty uses
+  // Ctrl-Arrow (cycle) and Shift-Arrow, so these MUST carry the modifier.
+  const csiFinal: Record<string, string> = {
+    ArrowUp: "A",
+    ArrowDown: "B",
+    ArrowRight: "C",
+    ArrowLeft: "D",
+    Home: "H",
+    End: "F",
+  };
+  if (csiFinal[e.key] !== undefined) {
+    const f = csiFinal[e.key];
+    return enc(mod > 1 ? `\x1b[1;${mod}${f}` : `\x1b[${f}`);
+  }
+
+  // Tilde-style keys: CSI <n> ; <mod> ~
+  const tilde: Record<string, number> = {
+    Insert: 2,
+    Delete: 3,
+    PageUp: 5,
+    PageDown: 6,
+    F1: 11,
+    F2: 12,
+    F3: 13,
+    F4: 14,
+    F5: 15,
+    F6: 17,
+    F7: 18,
+    F8: 19,
+    F9: 20,
+    F10: 21,
+    F11: 23,
+    F12: 24,
+  };
+  // F1..F4 have a classic SS3 form (ESC O P..S) with no modifier.
+  const ss3: Record<string, string> = { F1: "P", F2: "Q", F3: "R", F4: "S" };
+  if (tilde[e.key] !== undefined) {
+    if (mod === 1 && ss3[e.key]) return enc("\x1bO" + ss3[e.key]);
+    const n = tilde[e.key];
+    return enc(mod > 1 ? `\x1b[${n};${mod}~` : `\x1b[${n}~`);
+  }
+
+  // Named single-byte keys.
   const named: Record<string, string> = {
     Enter: "\r",
-    Tab: "\t",
     Backspace: "\x7f",
     Escape: "\x1b",
-    ArrowUp: "\x1b[A",
-    ArrowDown: "\x1b[B",
-    ArrowRight: "\x1b[C",
-    ArrowLeft: "\x1b[D",
-    Home: "\x1b[H",
-    End: "\x1b[F",
-    PageUp: "\x1b[5~",
-    PageDown: "\x1b[6~",
-    Delete: "\x1b[3~",
-    Insert: "\x1b[2~",
   };
   if (named[e.key] !== undefined) return enc(named[e.key]);
 
+  // Tab / Shift-Tab (agentty: S-Tab cycles profile).
+  if (e.key === "Tab") return enc(e.shiftKey ? "\x1b[Z" : "\t");
+
+  // Ctrl+letter → control byte (^A..^_). Also Ctrl+Space → NUL.
   if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
-    const code = e.key.toUpperCase().charCodeAt(0);
-    if (code >= 64 && code <= 95) return new Uint8Array([code - 64]);
+    const up = e.key.toUpperCase().charCodeAt(0);
+    if (up >= 64 && up <= 95) return new Uint8Array([up - 64]);
     if (e.key === " ") return new Uint8Array([0]);
+    // Common control punctuation.
+    if (e.key === "/") return new Uint8Array([31]); // ^/  (agentty: models)
   }
-  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) return enc("\x1b" + e.key);
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return enc(e.key);
+
+  // Alt+char → ESC prefix (Meta).
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1)
+    return enc("\x1b" + e.key);
+
+  // Printable character (multi-byte codepoints included).
+  if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) return enc(e.key);
   return null;
 }
 
@@ -607,7 +706,7 @@ window.addEventListener("message", (ev) => {
       renderer?.fatal(msg.text);
       break;
     case "exit":
-      renderer?.fatal(`\nagentty exited (code ${msg.code}). Run "agentty: Restart Agent".`);
+      renderer?.exited(msg.code);
       break;
   }
 });

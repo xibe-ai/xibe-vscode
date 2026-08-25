@@ -130,11 +130,22 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       return;
     }
 
-    // Pump pty output → webview as raw bytes (base64 so binary survives JSON).
+    // Pump pty output → webview. Coalesce rapid chunks into one flush per
+    // macrotask: node-pty can fire onData dozens of times per frame during
+    // streaming, and each postMessage crosses the extension↔webview boundary
+    // (base64 + structured clone). Batching cuts that overhead sharply while
+    // preserving byte order.
     let firstData = true;
+    let pending: Buffer[] = [];
+    let flushTimer: NodeJS.Timeout | undefined;
+    const flush = () => {
+      flushTimer = undefined;
+      if (pending.length === 0) return;
+      const merged = pending.length === 1 ? pending[0] : Buffer.concat(pending);
+      pending = [];
+      this.postToWebview({ type: "data", b64: merged.toString("base64") });
+    };
     this.pty.onData((data: string | Buffer) => {
-      // With encoding:null, node-pty emits Buffers. Older paths may still hand
-      // a latin1 string — normalise both to a raw Buffer.
       const bytes = Buffer.isBuffer(data)
         ? data
         : Buffer.from(data as string, "binary");
@@ -144,10 +155,17 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
           `[agentty] first pty output: ${bytes.length} bytes (buffer=${Buffer.isBuffer(data)})`
         );
       }
-      this.postToWebview({ type: "data", b64: bytes.toString("base64") });
+      pending.push(bytes);
+      // Flush on the next tick so a burst of synchronous onData calls coalesces
+      // into a single message; a lone chunk still flushes within ~0ms.
+      if (!flushTimer) flushTimer = setTimeout(flush, 4);
     });
 
     this.pty.onExit(({ exitCode }) => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flush();
+      }
       this.log.appendLine(`[agentty] pty exited code=${exitCode}`);
       this.postToWebview({ type: "exit", code: exitCode });
       this.pty = undefined;
@@ -189,6 +207,10 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         if (this.followAlong && typeof msg.json === "string") {
           this.handleFollow(msg.json);
         }
+        break;
+      case "restart":
+        this.log.appendLine("[agentty] restart requested from webview");
+        this.startAgent();
         break;
     }
   }

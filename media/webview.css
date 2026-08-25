@@ -58,7 +58,9 @@ body {
   /* committed scrollback — visually identical, just never repainted */
 }
 
-/* Block cursor: a caret drawn at --cursor-col on the active line. */
+/* Block cursor: a caret drawn at --cursor-col on the active line. Solid and
+   blinking when the panel is focused, hollow/static when not — the terminal
+   convention. */
 .agentty-line.agentty-hascursor::after {
   content: "";
   position: absolute;
@@ -66,9 +68,27 @@ body {
   left: calc(var(--cursor-col, 0) * 1ch);
   width: 1ch;
   height: 1.2em;
-  background: var(--vscode-terminalCursor-foreground, var(--vscode-editorCursor-foreground));
-  opacity: 0.65;
+  box-sizing: border-box;
+  border: 1px solid var(--vscode-terminalCursor-foreground, var(--vscode-editorCursor-foreground));
+  background: transparent;
   pointer-events: none;
+}
+
+#agentty-grid.agentty-focused .agentty-line.agentty-hascursor::after {
+  background: var(--vscode-terminalCursor-foreground, var(--vscode-editorCursor-foreground));
+  opacity: 0.75;
+  animation: agentty-blink 1.06s steps(1) infinite;
+}
+
+@keyframes agentty-blink {
+  0%,
+  50% {
+    opacity: 0.75;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
 }
 
 .agentty-cell {
@@ -86,6 +106,30 @@ body {
   font-family: var(--agentty-font);
   white-space: pre-wrap;
   padding: 8px;
+}
+
+.agentty-exit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--agentty-font);
+}
+
+.agentty-restart-btn {
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  padding: 4px 12px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.agentty-restart-btn:hover {
+  background: var(--vscode-button-hoverBackground);
 }
 
 /* Thin, theme-matched scrollbar. */
