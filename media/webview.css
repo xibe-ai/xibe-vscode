@@ -24,20 +24,19 @@ body {
   /* Cells are laid out row-by-row; whitespace is significant. */
   white-space: pre;
   cursor: text;
-  /* Terminal-style: content sits at the BOTTOM and grows upward. A flex
-     column whose single child (the content wrapper) is pushed to the end
-     keeps the newest output pinned to the bottom edge when it doesn't fill
-     the viewport; once it overflows, the wrapper scrolls normally. */
+  /* Terminal-style: the prompt/composer sits at the BOTTOM when content is
+     short, but when content overflows the viewport it must scroll from the TOP
+     (not clip the top, which plain justify-content:flex-end does). The
+     margin-top:auto on the content child achieves both: it absorbs slack to
+     push content down when short, and collapses to 0 when content overflows so
+     the scrollbar exposes the full height. */
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
 }
 
-/* The scrollable content column (history + live) that flex pins to bottom. */
 .agentty-content {
   display: block;
-  flex: 0 0 auto;
-  min-height: min-content;
+  margin-top: auto; /* bottom-anchor when short; 0 when overflowing */
 }
 
 .agentty-history,
