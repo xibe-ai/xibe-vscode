@@ -302,12 +302,14 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     // preserving byte order.
     let firstData = true;
     let pending: Buffer[] = [];
+    let pendingBytes = 0;
     let flushTimer: NodeJS.Timeout | undefined;
     const flush = () => {
       flushTimer = undefined;
       if (pending.length === 0) return;
       const merged = pending.length === 1 ? pending[0] : Buffer.concat(pending);
       pending = [];
+      pendingBytes = 0;
       this.postToWebview({ type: "data", b64: merged.toString("base64") });
     };
     this.pty.onData((data: string | Buffer) => {
@@ -321,9 +323,28 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         );
       }
       pending.push(bytes);
-      // Flush on the next tick so a burst of synchronous onData calls coalesces
-      // into a single message; a lone chunk still flushes within ~0ms.
-      if (!flushTimer) flushTimer = setTimeout(flush, 4);
+      pendingBytes += bytes.length;
+      // Coalesce onData bursts into as few webview messages as possible: each
+      // message crosses the extension↔webview boundary (base64 + structured
+      // clone) AND triggers a paint/reflow, so 80 tiny frames during boot =
+      // 80 forced reflows on the 500-row grid = visible lag.
+      //
+      // Flush when EITHER we've buffered a large chunk (keeps a long stream
+      // prompt) OR a fixed max-latency window has elapsed since the FIRST
+      // pending byte. Using a non-resetting timer (set only when none is
+      // pending) bounds worst-case latency to ~12ms while still merging a
+      // rapid burst — unlike a resettable debounce, a continuous stream can
+      // never starve the flush.
+      const FLUSH_BYTES = 64 * 1024;
+      if (pendingBytes >= FLUSH_BYTES) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = undefined;
+        }
+        flush();
+        return;
+      }
+      if (!flushTimer) flushTimer = setTimeout(flush, 12);
     });
 
     this.pty.onExit(({ exitCode }) => {

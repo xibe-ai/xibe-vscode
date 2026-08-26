@@ -117,6 +117,7 @@ class Renderer {
   private dirtyRows = new Set<number>();
   private blanksDirty = false;
   private paintScheduled = false;
+  private scrollReassertPending = false;
   private hiddenFrom = -1; // first row currently display:none'd (trailing blanks)
 
   constructor(root: HTMLElement) {
@@ -289,16 +290,35 @@ class Renderer {
     this.cols = cols;
     if (rows > this.rows) {
       this.growTo(rows);
+      // growTo is a no-op for rows kept allocated by a prior shrink; ensure any
+      // reused row that predates a width change is padded/truncated to the
+      // current width, so a later diff writing row[col] (col < cols) can't hit
+      // an undefined cell.
+      for (let r = this.rows; r < rows; r++) {
+        const row = this.grid[r];
+        if (!row) continue;
+        if (row.length > this.cols) row.length = this.cols;
+        while (row.length < this.cols) row.push({ ...BLANK });
+      }
       // Newly appended rows are blank AND visible; force a full trailing-blank
       // rescan by resetting the sentinel so hideTrailingBlanks sweeps the whole
       // [newFrom, rows) tail rather than short-circuiting on an unchanged
       // boundary.
       this.hiddenFrom = -1;
     } else if (rows < this.rows) {
-      // Drop the bottom (rows..end) lines; keep the top `rows`.
-      for (let r = rows; r < this.lineEls.length; r++) this.lineEls[r].remove();
-      this.lineEls.length = rows;
-      this.grid.length = rows;
+      // Shrink the LOGICAL height but KEEP the DOM divs and grid rows allocated
+      // (blanked). A thread switch fires Resize-down then Diff-up in quick
+      // succession; removing 400+ divs then recreating them on every switch was
+      // a large chunk of the boot/switch lag. hideTrailingBlanks (driven by
+      // this.rows) already display:none's the now-unused tail, so keeping the
+      // divs costs no layout — only their creation, which we now do once.
+      for (let r = rows; r < this.grid.length; r++) {
+        const row = this.grid[r];
+        if (row) for (const cell of row) { cell.ch = " "; cell.style = 0; }
+        const el = this.lineEls[r];
+        if (el && el.childElementCount) el.replaceChildren();
+      }
+      this.hiddenFrom = -1; // re-sync boundary against the new shorter height
     }
     this.rows = rows;
     if (widthChanged) {
@@ -602,7 +622,13 @@ class Renderer {
     // a freshly-grown surface): reading scrollHeight here can occasionally
     // precede the browser's final reflow, which is the "sometimes" the
     // composer slipped below. The re-assert is a no-op when already settled.
+    // Guard so a burst of flushes (boot / streaming) schedules at most ONE
+    // pending re-assert instead of one per flush — each re-assert forces a
+    // layout read, so 80 of them per boot was pure reflow overhead.
+    if (this.scrollReassertPending) return;
+    this.scrollReassertPending = true;
     requestAnimationFrame(() => {
+      this.scrollReassertPending = false;
       if (this.stickToBottom) this.root.scrollTop = this.root.scrollHeight;
     });
   }
