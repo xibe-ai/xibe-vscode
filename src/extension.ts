@@ -520,33 +520,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
   status.show();
   ctx.subscriptions.push(status);
 
-  // Dock agentty on the RIGHT: move its view into the secondary (auxiliary)
-  // side bar once. A viewsContainer can only be declared in the activity bar
-  // or panel, so we relocate it programmatically. Guarded so we only auto-move
-  // on the first activation (the user can drag it wherever afterwards).
-  const MOVED_KEY = "agentty.movedToRight";
-  if (!ctx.globalState.get<boolean>(MOVED_KEY)) {
-    // Reveal the view first so moveView has a target, then move + focus.
-    void (async () => {
-      try {
-        await vscode.commands.executeCommand("agentty.panel.focus");
-        await vscode.commands.executeCommand("workbench.action.moveView", {
-          viewId: "agentty.panel",
-          destination: "workbench.parts.auxiliarybar",
-        });
-        await vscode.commands.executeCommand(
-          "workbench.action.focusAuxiliaryBar"
-        );
-        await ctx.globalState.update(MOVED_KEY, true);
-      } catch {
-        /* older VS Code without moveView/aux bar — stays in the activity bar */
-      }
-    })();
-  } else {
-    void vscode.commands
-      .executeCommand("workbench.action.focusAuxiliaryBar")
-      .then(undefined, () => {});
-  }
+  // The view container is declared in the secondary (right) side bar, so it
+  // opens on the right natively. Reveal it on activation and focus the right
+  // bar so it's visible without a manual step.
+  void vscode.commands
+    .executeCommand("agentty.panel.focus")
+    .then(undefined, () => {});
+  void vscode.commands
+    .executeCommand("workbench.action.focusAuxiliaryBar")
+    .then(undefined, () => {});
 
   // Relative path of a URI within the workspace, for @-references agentty
   // understands.
