@@ -567,17 +567,48 @@ class Renderer {
 
   // ── input ─────────────────────────────────────────────────────────────────────
   private installInput(): void {
-    this.root.addEventListener("keydown", (e) => {
-      const bytes = keyToBytes(e);
-      if (bytes === null) return;
-      e.preventDefault();
-      vscode.postMessage({ type: "input", data: b64(bytes) });
+    // Capture keydown at the root. keydown (not keypress) so we get every key
+    // incl. Escape, Tab, arrows, F-keys, and control combos. We preventDefault
+    // AND stopPropagation for keys we handle so VS Code's own keybindings
+    // (Escape closing widgets, Ctrl/Cmd shortcuts) don't also fire and steal
+    // the keystroke from agentty.
+    this.root.addEventListener(
+      "keydown",
+      (e) => {
+        // During IME composition the browser fires keydown with keyCode 229;
+        // let compositionend deliver the final text instead (avoids double
+        // input).
+        if (e.isComposing || e.keyCode === 229) return;
+        const bytes = keyToBytes(e);
+        if (bytes === null) return; // a key we don't translate: let it bubble
+        e.preventDefault();
+        e.stopPropagation();
+        vscode.postMessage({ type: "input", data: b64(bytes) });
+      },
+      true // capture phase: claim the key before anything else in the webview
+    );
+
+    // IME / composed input (dead keys, CJK, accents): the browser fires
+    // `input`/`compositionend`, not a clean keydown. Forward composed text.
+    this.root.addEventListener("compositionend", (e) => {
+      const text = (e as CompositionEvent).data;
+      if (text) {
+        vscode.postMessage({
+          type: "input",
+          data: b64(new TextEncoder().encode(text)),
+        });
+      }
     });
+
     this.root.addEventListener("paste", (e) => {
       const text = e.clipboardData?.getData("text");
       if (text) {
         e.preventDefault();
-        vscode.postMessage({ type: "input", data: b64(new TextEncoder().encode(text)) });
+        e.stopPropagation();
+        vscode.postMessage({
+          type: "input",
+          data: b64(new TextEncoder().encode(text)),
+        });
       }
     });
     this.root.addEventListener("mousedown", () => this.root.focus());
@@ -765,6 +796,12 @@ try {
   if (!rootEl) throw new Error("#agentty-grid missing");
   renderer = new Renderer(rootEl);
   rootEl.focus();
+  // Keep the grid focused so keys always reach agentty: refocus when the
+  // window/webview regains focus or the user clicks anywhere in the panel.
+  window.addEventListener("focus", () => rootEl.focus());
+  document.addEventListener("click", () => {
+    if (document.activeElement !== rootEl) rootEl.focus();
+  });
   hostLog("webview booted, renderer ready");
 } catch (e) {
   hostLog("WEBVIEW FATAL during boot: " + String(e));
