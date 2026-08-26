@@ -10,7 +10,7 @@
     "url": "https://github.com/1ay1/agentty-vscode"
   },
   "engines": {
-    "vscode": "^1.97.0"
+    "vscode": "^1.90.0"
   },
   "categories": [
     "AI",
@@ -20,7 +20,7 @@
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
-      "secondarySideBar": [
+      "activitybar": [
         {
           "id": "agentty",
           "title": "agentty",
@@ -45,6 +45,10 @@
       {
         "command": "agentty.restart",
         "title": "agentty: Restart Agent"
+      },
+      {
+        "command": "agentty.moveToRight",
+        "title": "agentty: Move Panel to Right Side Bar"
       },
       {
         "command": "agentty.download",

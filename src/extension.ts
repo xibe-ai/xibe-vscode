@@ -523,24 +523,45 @@ export function activate(ctx: vscode.ExtensionContext): void {
   status.show();
   ctx.subscriptions.push(status);
 
-  // The view container is declared in the secondary (right) side bar, so it
-  // opens on the right natively. Ensure the secondary side bar is OPEN and the
-  // agentty view is revealed on startup. focusAuxiliaryBar only focuses it if
-  // already open, so open it first, then focus the view (which reveals it).
+  // agentty lives in its own activity-bar container (left rail). VS Code does
+  // not let an extension declare or reliably script a view into the secondary
+  // (right) side bar — that's a privileged capability (Copilot Chat uses the
+  // Chat API). So: reveal it on startup, and OFFER a one-time move to the
+  // right, which VS Code then remembers.
   const revealPanel = async () => {
     try {
-      // Open the secondary side bar if it's closed. This command is a toggle,
-      // so only run it when the bar isn't already visible — but there's no
-      // clean query, so we rely on focusAuxiliaryBar (a no-op-safe focus) and
-      // the view .focus which VS Code treats as "reveal".
-      await vscode.commands.executeCommand("workbench.action.focusAuxiliaryBar");
       await vscode.commands.executeCommand("agentty.panel.focus");
     } catch {
       /* ignore */
     }
   };
-  // Defer slightly so the view provider is registered before we reveal.
   setTimeout(revealPanel, 300);
+
+  const OFFERED_KEY = "agentty.offeredRightDock";
+  if (!ctx.globalState.get<boolean>(OFFERED_KEY)) {
+    setTimeout(async () => {
+      const pick = await vscode.window.showInformationMessage(
+        "Move agentty to the right side bar? (like Copilot/Claude chat)",
+        "Move to right",
+        "Keep on left"
+      );
+      await ctx.globalState.update(OFFERED_KEY, true);
+      if (pick === "Move to right") {
+        try {
+          await vscode.commands.executeCommand("agentty.panel.focus");
+          // Opens the destination picker with agentty focused; the user picks
+          // “Secondary Side Bar” once and VS Code remembers it.
+          await vscode.commands.executeCommand(
+            "workbench.action.moveFocusedView"
+          );
+        } catch {
+          vscode.window.showInformationMessage(
+            "Drag the agentty icon to the right side bar to dock it there."
+          );
+        }
+      }
+    }, 1500);
+  }
 
   // Relative path of a URI within the workspace, for @-references agentty
   // understands.
@@ -551,6 +572,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
       vscode.commands.executeCommand("agentty.panel.focus");
     }),
     vscode.commands.registerCommand("agentty.restart", () => panel.restart()),
+    vscode.commands.registerCommand("agentty.moveToRight", async () => {
+      try {
+        await vscode.commands.executeCommand("agentty.panel.focus");
+        await vscode.commands.executeCommand(
+          "workbench.action.moveFocusedView"
+        );
+      } catch {
+        vscode.window.showInformationMessage(
+          "Drag the agentty icon to the right side bar to dock it there."
+        );
+      }
+    }),
     vscode.commands.registerCommand("agentty.download", () =>
       panel.downloadBinary()
     ),
