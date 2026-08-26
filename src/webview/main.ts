@@ -655,6 +655,21 @@ class Renderer {
   }
 
   // ── input ─────────────────────────────────────────────────────────────────────
+
+  // Send text to agentty as a BRACKETED PASTE. agentty (via maya) enables
+  // bracketed-paste mode, so wrapping in ESC[200~ … ESC[201~ makes it treat a
+  // multi-line paste as one atomic insertion instead of a run of Enter key
+  // presses that would submit the composer early. \r\n is normalised to \r
+  // (the byte the composer expects for newlines inside a paste).
+  private sendPaste(text: string): void {
+    const body = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+    const wrapped = "\x1b[200~" + body + "\x1b[201~";
+    vscode.postMessage({
+      type: "input",
+      data: b64(new TextEncoder().encode(wrapped)),
+    });
+  }
+
   private installInput(): void {
     // Capture keydown at the root. keydown (not keypress) so we get every key
     // incl. Escape, Tab, arrows, F-keys, and control combos. We preventDefault
@@ -686,9 +701,37 @@ class Renderer {
           });
           return;
         }
-        // Cmd/Ctrl+V paste is handled by the paste listener below; don't also
-        // send it as a control byte.
-        if ((e.ctrlKey || e.metaKey) && key === "v") return;
+        // Cmd/Ctrl+V paste. Don't rely on the browser firing a `paste` event
+        // — in a VS Code webview the grid div is not editable, VS Code binds
+        // Ctrl+V itself, and the passive `paste` event frequently never fires,
+        // so the keystroke was being dropped entirely. Actively pull the
+        // clipboard here instead.
+        //
+        // agentty treats plain Ctrl+V two ways: bracketed-paste text (what a
+        // terminal's paste action sends) inserts text, while raw 0x16 triggers
+        // IMAGE paste (agentty then reads the clipboard image via host tools).
+        // So: clipboard has text → send it bracketed; clipboard has no text
+        // (an image, most likely) → send raw ^V so image paste fires. The host
+        // requestPaste fallback covers a sandboxed navigator.clipboard.
+        if ((e.ctrlKey || e.metaKey) && key === "v" && !e.altKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          const nav = navigator as Navigator & {
+            clipboard?: { readText?: () => Promise<string> };
+          };
+          if (nav.clipboard?.readText) {
+            nav.clipboard
+              .readText()
+              .then((text) => {
+                if (text) this.sendPaste(text);
+                else vscode.postMessage({ type: "requestPaste" });
+              })
+              .catch(() => vscode.postMessage({ type: "requestPaste" }));
+          } else {
+            vscode.postMessage({ type: "requestPaste" });
+          }
+          return;
+        }
 
         const bytes = keyToBytes(e);
         if (bytes === null) return; // a key we don't translate: let it bubble
@@ -716,10 +759,7 @@ class Renderer {
       if (text) {
         e.preventDefault();
         e.stopPropagation();
-        vscode.postMessage({
-          type: "input",
-          data: b64(new TextEncoder().encode(text)),
-        });
+        this.sendPaste(text);
       }
     });
     this.root.addEventListener("mousedown", () => this.root.focus());

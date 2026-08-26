@@ -411,6 +411,28 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
           void vscode.env.clipboard.writeText(msg.text);
         }
         break;
+      case "requestPaste":
+        // Fallback when the webview's async clipboard read is blocked (VS Code
+        // sandboxes the webview's navigator.clipboard on some platforms). Read
+        // the clipboard on the host and inject it as a bracketed paste so a
+        // multi-line paste stays atomic instead of submitting the composer.
+        // If there's no text (an image, most likely), send raw ^V so agentty's
+        // own image-paste path fires and reads the clipboard image via its
+        // host tools.
+        void vscode.env.clipboard.readText().then((text) => {
+          if (!this.pty) return;
+          try {
+            if (text) {
+              const body = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+              this.pty.write("\x1b[200~" + body + "\x1b[201~");
+            } else {
+              this.pty.write("\x16"); // Ctrl+V → image paste
+            }
+          } catch {
+            /* pty may have exited */
+          }
+        });
+        break;
       case "restart":
         this.log.appendLine("[agentty] restart requested from webview");
         this.startAgent();
