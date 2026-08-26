@@ -330,6 +330,18 @@ class Renderer {
         cell.ch = " ";
         cell.style = 0;
       }
+    // Wipe the trailing-blank state to match a from-scratch grid. A thread
+    // switch fires clear→diff: the hidden rows from the PREVIOUS thread stay
+    // display:none'd, and hideTrailingBlanks' incremental toggle can't reliably
+    // re-reveal rows the new thread paints into. Unhide everything and reset
+    // the boundary so the next hideTrailingBlanks rebuilds it correctly —
+    // otherwise the new content sits atop a stale hidden region and the view
+    // scrolls to the bottom of a giant blank scrollback.
+    if (this.hiddenFrom >= 0) {
+      for (let r = this.hiddenFrom; r < this.lineEls.length; r++)
+        this.lineEls[r]?.classList.remove("agentty-hidden");
+      this.hiddenFrom = -1;
+    }
     for (let r = 0; r < this.rows; r++) this.markDirty(r);
     this.blanksDirty = true;
   }
@@ -389,28 +401,35 @@ class Renderer {
   // Collapse ONLY the run of trailing all-blank lines (below the last content
   // row) so scrollHeight ends at real content — otherwise scroll-to-bottom
   // lands on empty rows and the composer/status appear pushed up. Leading and
-  // interior blank lines are left alone (they're meaningful spacing). Cheap:
-  // toggles a class, never touches the stable line array.
+  // interior blank lines are left alone (they're meaningful spacing).
+  //
+  // SELF-CORRECTING: rather than trust `hiddenFrom` as the sole record of which
+  // rows carry `.agentty-hidden`, we reconcile against each element's ACTUAL
+  // class. Resize churn (a thread switch fires Resize-down → Diff-up, shrinking
+  // then regrowing the live region) re-indexes / recreates line divs and can
+  // leave rows painted with new content but still display:none from the old
+  // thread's boundary — which is exactly the "content at top, giant blank below,
+  // scrolled to the bottom of nothing" wedge. Reconciling by real class state
+  // makes that impossible while staying O(changed) in the steady case.
   private hideTrailingBlanks(): void {
     let last = this.rows - 1;
     while (last >= 0 && this.rowIsBlank(last)) last--;
-    const newFrom = last + 1; // first hidden row (>= this index are hidden)
-    // The currently-hidden region is [oldFrom, rows). Normalise the sentinel
-    // (-1 = "nothing hidden yet") to `this.rows` so the delta below spans the
-    // whole freshly-grown tail — otherwise the very first collapse (when the
-    // grid has just grown from a small size to agentty's tall 500-row live
-    // region) leaves rows past the old boundary VISIBLE, producing a giant
-    // blank scrollback the view then scrolls to the bottom of.
-    const oldFrom = this.hiddenFrom < 0 ? this.rows : this.hiddenFrom;
-    if (newFrom === oldFrom && this.hiddenFrom >= 0) return; // unchanged
-    // Toggle every row between the old and new boundary, clamped to the grid.
+    const newFrom = last + 1; // rows >= newFrom must be hidden; rows < it shown
+    // Span that could be inconsistent: everything between the old boundary and
+    // the new one, clamped to the live grid. Using the sentinel-normalised old
+    // boundary keeps the common case (boundary nudges by a row) cheap, but the
+    // per-row class check below is what guarantees correctness even when the
+    // boundary jumped because of a resize.
+    const oldFrom = this.hiddenFrom < 0 ? 0 : this.hiddenFrom;
     const lo = Math.max(0, Math.min(newFrom, oldFrom));
-    const hi = Math.min(this.rows, Math.max(newFrom, oldFrom));
+    const hi = this.lineEls.length; // reconcile the whole tail, not just [lo,old)
     for (let r = lo; r < hi; r++) {
       const el = this.lineEls[r];
       if (!el) continue;
-      if (r >= newFrom) el.classList.add("agentty-hidden");
-      else el.classList.remove("agentty-hidden");
+      const shouldHide = r >= newFrom;
+      const isHidden = el.classList.contains("agentty-hidden");
+      if (shouldHide && !isHidden) el.classList.add("agentty-hidden");
+      else if (!shouldHide && isHidden) el.classList.remove("agentty-hidden");
     }
     this.hiddenFrom = newFrom;
   }
