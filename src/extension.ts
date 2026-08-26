@@ -266,7 +266,10 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         }
         break;
       case "resize":
-        if (msg.cols > 0 && msg.rows > 0) {
+        // Ignore an obviously-unlaid-out size (a fraction of a real panel); the
+        // webview also guards this, but belt-and-suspenders so agentty never
+        // spawns/relays out at a 1-row viewport.
+        if (msg.cols >= 20 && msg.rows >= 8) {
           this.lastSize = { cols: msg.cols, rows: msg.rows };
           if (this.pty) {
             try {
@@ -521,14 +524,23 @@ export function activate(ctx: vscode.ExtensionContext): void {
   ctx.subscriptions.push(status);
 
   // The view container is declared in the secondary (right) side bar, so it
-  // opens on the right natively. Reveal it on activation and focus the right
-  // bar so it's visible without a manual step.
-  void vscode.commands
-    .executeCommand("agentty.panel.focus")
-    .then(undefined, () => {});
-  void vscode.commands
-    .executeCommand("workbench.action.focusAuxiliaryBar")
-    .then(undefined, () => {});
+  // opens on the right natively. Ensure the secondary side bar is OPEN and the
+  // agentty view is revealed on startup. focusAuxiliaryBar only focuses it if
+  // already open, so open it first, then focus the view (which reveals it).
+  const revealPanel = async () => {
+    try {
+      // Open the secondary side bar if it's closed. This command is a toggle,
+      // so only run it when the bar isn't already visible — but there's no
+      // clean query, so we rely on focusAuxiliaryBar (a no-op-safe focus) and
+      // the view .focus which VS Code treats as "reveal".
+      await vscode.commands.executeCommand("workbench.action.focusAuxiliaryBar");
+      await vscode.commands.executeCommand("agentty.panel.focus");
+    } catch {
+      /* ignore */
+    }
+  };
+  // Defer slightly so the view provider is registered before we reveal.
+  setTimeout(revealPanel, 300);
 
   // Relative path of a URI within the workspace, for @-references agentty
   // understands.

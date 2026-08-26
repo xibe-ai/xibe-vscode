@@ -651,7 +651,19 @@ class Renderer {
   private installResize(): void {
     const ro = new ResizeObserver(() => this.scheduleResize());
     ro.observe(this.root);
+    // The webview often has zero/near-zero size on the first frame (the iframe
+    // hasn't been laid out yet), which would spawn agentty at a 6-row viewport.
+    // Poll briefly until we get real dimensions, then rely on the observer.
     this.recomputeSize();
+    let tries = 0;
+    const settle = () => {
+      tries++;
+      const changed = this.recomputeSize();
+      if (!changed && this.root.clientHeight < 40 && tries < 40) {
+        setTimeout(settle, 50); // up to ~2s waiting for real layout
+      }
+    };
+    setTimeout(settle, 50);
   }
 
   // Debounce resize: dragging the panel edge fires the ResizeObserver rapidly,
@@ -665,22 +677,27 @@ class Renderer {
     }, 60);
   }
 
-  private recomputeSize(): void {
+  // Returns true if a resize was actually sent (dimensions changed).
+  private recomputeSize(): boolean {
     // Re-measure the cell in case the font/zoom changed.
     this.measureCell();
     const w = this.root.clientWidth - 12; // padding
     const h = this.root.clientHeight - 8;
+    // Ignore a not-yet-laid-out webview: spawning agentty at a 1-row viewport
+    // squishes everything invisibly. Wait for real height.
+    if (h < 20 || w < 20) return false;
     // Floor the column count so agentty always has room for its logo + core UI
     // (~52 cols). If the panel is narrower than that, we render at the floor
     // and let the surface scroll horizontally rather than wrap/clip the logo.
     const MIN_COLS = 54;
     const fitCols = Math.floor(w / this.cellW);
     const cols = Math.max(MIN_COLS, fitCols);
-    const rows = Math.max(6, Math.floor(h / this.cellH));
-    if (cols === this.lastSentCols && rows === this.lastSentRows) return;
+    const rows = Math.max(10, Math.floor(h / this.cellH));
+    if (cols === this.lastSentCols && rows === this.lastSentRows) return false;
     this.lastSentCols = cols;
     this.lastSentRows = rows;
     vscode.postMessage({ type: "resize", cols, rows });
+    return true;
   }
 
   fatal(text: string): void {
