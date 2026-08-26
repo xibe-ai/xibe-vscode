@@ -84,9 +84,13 @@ recognises `AGENTTY_HOST=vscode`.
 
 ## Requirements
 
-- The `agentty` binary on your `PATH` (or set `agentty.binaryPath`), built from
-  a revision that recognises `AGENTTY_HOST=vscode`.
 - VS Code 1.90+.
+- The `agentty` binary. You don’t have to install it yourself: if it’s not on
+  your `PATH`, the panel shows a setup card with **Download latest**, which
+  fetches the right prebuilt for your OS/arch from the GitHub release into the
+  extension’s storage and starts it. You can also point `agentty.binaryPath` at
+  an existing build, or run **agentty: Download Latest Binary** from the command
+  palette.
 
 ## Develop
 

@@ -726,8 +726,8 @@ class Renderer {
     const p = document.createElement("div");
     p.className = "agentty-setup-body";
     p.textContent = configured
-      ? `The configured binary “${bin}” wasn’t found. Fix the path or install agentty.`
-      : `Couldn’t find “agentty” on your PATH. Install it, or point the extension at the binary.`;
+      ? `The configured binary “${bin}” wasn’t found. Download the latest, fix the path, or install agentty.`
+      : `Couldn’t find “agentty”. Download the latest prebuilt for your platform, or point the extension at an existing binary.`;
 
     const actions = document.createElement("div");
     actions.className = "agentty-setup-actions";
@@ -740,8 +740,9 @@ class Renderer {
       return b;
     };
     actions.append(
-      mkBtn("Install instructions", "openInstall", true),
+      mkBtn("Download latest", "download", true),
       mkBtn("Locate binary…", "locateBinary"),
+      mkBtn("Install instructions", "openInstall"),
       mkBtn("Open settings", "openSettings"),
       mkBtn("Retry", "restart")
     );

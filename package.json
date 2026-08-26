@@ -47,6 +47,10 @@
         "title": "agentty: Restart Agent"
       },
       {
+        "command": "agentty.download",
+        "title": "agentty: Download Latest Binary"
+      },
+      {
         "command": "agentty.sendSelection",
         "title": "agentty: Send Selection to Agent"
       },

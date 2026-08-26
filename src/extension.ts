@@ -16,6 +16,7 @@ import * as vscode from "vscode";
 import * as path from "path";
 import * as os from "os";
 import * as fs from "fs";
+import { downloadLatest, managedBinaryPath } from "./download";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 type IPty = import("@homebridge/node-pty-prebuilt-multiarch").IPty;
@@ -115,12 +116,22 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     this.killPty();
     this.followAlong = this.cfg().get<boolean>("followAlong", true);
     const configured = this.cfg().get<string>("binaryPath", "");
-    const bin = configured || "agentty";
-
-    // Verify agentty is actually available before spawning, so a missing
-    // install shows a helpful UI (install / locate / set path) instead of an
-    // opaque ENOENT stack trace.
-    const resolved = resolveBinary(bin);
+    // Resolution order: explicit binaryPath → a binary we downloaded into
+    // global storage → `agentty` on PATH.
+    let bin = configured;
+    let resolved: string | null = null;
+    if (bin) {
+      resolved = resolveBinary(bin);
+    } else {
+      const managed = managedBinaryPath(this.ctx);
+      if (managed) {
+        bin = managed;
+        resolved = managed;
+      } else {
+        bin = "agentty";
+        resolved = resolveBinary("agentty");
+      }
+    }
     if (!resolved) {
       this.log.appendLine(`[agentty] binary not found: "${bin}"`);
       this.postToWebview({
@@ -290,6 +301,36 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       case "locateBinary":
         void this.locateBinary();
         break;
+      case "download":
+        void this.downloadBinary();
+        break;
+    }
+  }
+
+  // Download the latest prebuilt agentty into global storage, then start it.
+  public async downloadBinary(): Promise<void> {
+    try {
+      const { path: p, version } = await downloadLatest(this.ctx, this.log);
+      vscode.window.showInformationMessage(
+        `agentty ${version} downloaded.`
+      );
+      // A downloaded binary is used automatically when binaryPath is empty; if
+      // the user had pointed binaryPath at a bad path, clear it so the fresh
+      // download takes over.
+      const configured = this.cfg().get<string>("binaryPath", "");
+      if (configured && !resolveBinary(configured)) {
+        await this.cfg().update(
+          "binaryPath",
+          "",
+          vscode.ConfigurationTarget.Global
+        );
+      }
+      void p;
+      this.startAgent();
+    } catch (e) {
+      this.log.appendLine("[agentty] download failed: " + String(e));
+      vscode.window.showErrorMessage("agentty download failed: " + String(e));
+      this.postToWebview({ type: "missing", bin: "agentty", configured: false });
     }
   }
 
@@ -516,6 +557,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
       vscode.commands.executeCommand("agentty.panel.focus");
     }),
     vscode.commands.registerCommand("agentty.restart", () => panel.restart()),
+    vscode.commands.registerCommand("agentty.download", () =>
+      panel.downloadBinary()
+    ),
 
     // Send the current selection with a file:line reference.
     vscode.commands.registerCommand("agentty.sendSelection", () => {
