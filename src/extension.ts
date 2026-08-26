@@ -65,6 +65,47 @@ function resolveBinary(spec: string): string | null {
   return null;
 }
 
+// Seed VS Code's view-location customization so the agentty container docks in
+// the secondary (right) side bar by default. Runs ONCE (guarded via
+// globalState) and MERGES — never overwrites the user's other view moves, and
+// does nothing if the user has already placed agentty somewhere themselves.
+async function seedRightDock(ctx: vscode.ExtensionContext): Promise<void> {
+  const SEEDED_KEY = "agentty.seededRightDock.v1";
+  if (ctx.globalState.get<boolean>(SEEDED_KEY)) return;
+
+  const CONTAINER_ID = "workbench.view.extension.agentty";
+  const AUX_BAR = 2; // ViewContainerLocation: 0 Sidebar, 1 Panel, 2 AuxiliaryBar
+
+  try {
+    const wb = vscode.workspace.getConfiguration("workbench");
+    const inspected = wb.inspect<any>("views.customizations");
+    const current: any =
+      (inspected && (inspected.globalValue as any)) ??
+      wb.get<any>("views.customizations") ??
+      {};
+
+    const locs = { ...(current.viewContainerLocations ?? {}) };
+    // If the user already moved our container anywhere, respect it.
+    if (Object.prototype.hasOwnProperty.call(locs, CONTAINER_ID)) {
+      await ctx.globalState.update(SEEDED_KEY, true);
+      return;
+    }
+    locs[CONTAINER_ID] = AUX_BAR;
+
+    const next = { ...current, viewContainerLocations: locs };
+    await wb.update(
+      "views.customizations",
+      next,
+      vscode.ConfigurationTarget.Global
+    );
+    await ctx.globalState.update(SEEDED_KEY, true);
+  } catch {
+    // Best-effort: if the setting shape ever changes, fall back to the manual
+    // drag / the Move-to-right command. Mark seeded so we don't retry-loop.
+    await ctx.globalState.update(SEEDED_KEY, true);
+  }
+}
+
 class AgenttyPanel implements vscode.WebviewViewProvider {
   public static readonly viewId = "agentty.panel";
 
@@ -523,11 +564,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
   status.show();
   ctx.subscriptions.push(status);
 
-  // agentty lives in its own activity-bar container (left rail). VS Code does
-  // not let an extension declare or reliably script a view into the secondary
-  // (right) side bar — that's a privileged capability (Copilot Chat uses the
-  // Chat API). So: reveal it on startup, and OFFER a one-time move to the
-  // right, which VS Code then remembers.
+  // Dock agentty on the RIGHT (secondary side bar) BY DEFAULT. VS Code doesn't
+  // let an extension declare a container in the auxiliary bar directly, but it
+  // persists view locations in the `workbench.views.customizations` setting.
+  // We seed OUR container's location there once (merging, never clobbering the
+  // user's other customizations), which is exactly what a manual drag writes.
+  //   container id : workbench.view.extension.<containerId>
+  //   location enum: 0 Sidebar · 1 Panel · 2 AuxiliaryBar
+  void seedRightDock(ctx);
+
   const revealPanel = async () => {
     try {
       await vscode.commands.executeCommand("agentty.panel.focus");
@@ -535,33 +580,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       /* ignore */
     }
   };
-  setTimeout(revealPanel, 300);
-
-  const OFFERED_KEY = "agentty.offeredRightDock";
-  if (!ctx.globalState.get<boolean>(OFFERED_KEY)) {
-    setTimeout(async () => {
-      const pick = await vscode.window.showInformationMessage(
-        "Move agentty to the right side bar? (like Copilot/Claude chat)",
-        "Move to right",
-        "Keep on left"
-      );
-      await ctx.globalState.update(OFFERED_KEY, true);
-      if (pick === "Move to right") {
-        try {
-          await vscode.commands.executeCommand("agentty.panel.focus");
-          // Opens the destination picker with agentty focused; the user picks
-          // “Secondary Side Bar” once and VS Code remembers it.
-          await vscode.commands.executeCommand(
-            "workbench.action.moveFocusedView"
-          );
-        } catch {
-          vscode.window.showInformationMessage(
-            "Drag the agentty icon to the right side bar to dock it there."
-          );
-        }
-      }
-    }, 1500);
-  }
+  setTimeout(revealPanel, 400);
 
   // Relative path of a URI within the workspace, for @-references agentty
   // understands.
