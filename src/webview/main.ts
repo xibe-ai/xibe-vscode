@@ -117,6 +117,7 @@ class Renderer {
   private dirtyRows = new Set<number>();
   private blanksDirty = false;
   private paintScheduled = false;
+  private hiddenFrom = -1; // first row currently display:none'd (trailing blanks)
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -275,6 +276,7 @@ class Renderer {
     this.grid = [];
     this.live.textContent = "";
     this.lineEls = [];
+    this.hiddenFrom = -1; // fresh lines: none hidden — re-sync the boundary
     this.growTo(this.rows);
   }
 
@@ -387,12 +389,18 @@ class Renderer {
   private hideTrailingBlanks(): void {
     let last = this.rows - 1;
     while (last >= 0 && this.rowIsBlank(last)) last--;
-    for (let r = 0; r < this.rows; r++) {
+    const newFrom = last + 1; // first hidden row (>= this index are hidden)
+    if (newFrom === this.hiddenFrom) return; // boundary unchanged — nothing to do
+    // Only touch the rows between the old and new boundary, not all `rows`.
+    const lo = Math.min(newFrom, this.hiddenFrom);
+    const hi = Math.max(newFrom, this.hiddenFrom);
+    for (let r = lo; r < hi; r++) {
       const el = this.lineEls[r];
       if (!el) continue;
-      if (r > last) el.classList.add("agentty-hidden");
+      if (r >= newFrom) el.classList.add("agentty-hidden");
       else el.classList.remove("agentty-hidden");
     }
+    this.hiddenFrom = newFrom;
   }
 
   private rowIsBlank(r: number): boolean {
@@ -417,6 +425,8 @@ class Renderer {
       this.lineEls.splice(0, n);
       this.grid.splice(0, n);
       this.rows -= n; // live region shrank by n
+      // The top n rows were removed; the trailing-blank boundary shifts up too.
+      if (this.hiddenFrom >= 0) this.hiddenFrom = Math.max(0, this.hiddenFrom - n);
       // Repaint the remaining live lines (their row indices shifted up by n).
       for (let r = 0; r < this.rows; r++) this.markDirty(r);
     }
@@ -568,16 +578,22 @@ class Renderer {
 
   // ── cell measurement ────────────────────────────────────────────────────────
   private measureCell(): void {
-    const probe = document.createElement("span");
-    probe.className = "agentty-cell";
-    probe.textContent = "M".repeat(10);
+    const probe = document.createElement("div");
+    probe.className = "agentty-line";
     probe.style.position = "absolute";
     probe.style.visibility = "hidden";
-    probe.style.whiteSpace = "pre";
+    probe.style.left = "-9999px";
+    const span = document.createElement("span");
+    span.className = "agentty-cell";
+    span.style.width = ""; // natural width for measurement
+    span.style.whiteSpace = "pre";
+    span.textContent = "MMMMMMMMMM"; // 10 cells
+    probe.appendChild(span);
     this.root.appendChild(probe);
-    const r = probe.getBoundingClientRect();
-    this.cellW = r.width / 10 || 8;
-    this.cellH = r.height || 17;
+    const cw = span.getBoundingClientRect().width / 10;
+    const ch = probe.getBoundingClientRect().height;
+    if (cw > 0) this.cellW = cw;
+    if (ch > 0) this.cellH = ch;
     probe.remove();
   }
 

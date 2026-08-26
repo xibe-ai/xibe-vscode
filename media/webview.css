@@ -105,7 +105,11 @@ body {
   white-space: pre;
   font-family: inherit;
   vertical-align: top;
-  overflow: hidden;
+  /* Clip only horizontal overflow (a glyph wider than its pinned column
+     shouldn't push the row) — NOT vertical, or descenders (g y p q) and tall
+     box-drawing get cut off. */
+  overflow-x: clip;
+  overflow-y: visible;
   /* Ligatures would merge adjacent glyphs and break the cell grid. */
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;
@@ -116,7 +120,8 @@ body {
 .agentty-cell.agentty-wide {
   display: inline-block;
   width: 2ch;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   text-align: left;
   vertical-align: top;
 }
