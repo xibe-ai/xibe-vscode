@@ -289,6 +289,11 @@ class Renderer {
     this.cols = cols;
     if (rows > this.rows) {
       this.growTo(rows);
+      // Newly appended rows are blank AND visible; force a full trailing-blank
+      // rescan by resetting the sentinel so hideTrailingBlanks sweeps the whole
+      // [newFrom, rows) tail rather than short-circuiting on an unchanged
+      // boundary.
+      this.hiddenFrom = -1;
     } else if (rows < this.rows) {
       // Drop the bottom (rows..end) lines; keep the top `rows`.
       for (let r = rows; r < this.lineEls.length; r++) this.lineEls[r].remove();
@@ -390,10 +395,17 @@ class Renderer {
     let last = this.rows - 1;
     while (last >= 0 && this.rowIsBlank(last)) last--;
     const newFrom = last + 1; // first hidden row (>= this index are hidden)
-    if (newFrom === this.hiddenFrom) return; // boundary unchanged — nothing to do
-    // Only touch the rows between the old and new boundary, not all `rows`.
-    const lo = Math.min(newFrom, this.hiddenFrom);
-    const hi = Math.max(newFrom, this.hiddenFrom);
+    // The currently-hidden region is [oldFrom, rows). Normalise the sentinel
+    // (-1 = "nothing hidden yet") to `this.rows` so the delta below spans the
+    // whole freshly-grown tail — otherwise the very first collapse (when the
+    // grid has just grown from a small size to agentty's tall 500-row live
+    // region) leaves rows past the old boundary VISIBLE, producing a giant
+    // blank scrollback the view then scrolls to the bottom of.
+    const oldFrom = this.hiddenFrom < 0 ? this.rows : this.hiddenFrom;
+    if (newFrom === oldFrom && this.hiddenFrom >= 0) return; // unchanged
+    // Toggle every row between the old and new boundary, clamped to the grid.
+    const lo = Math.max(0, Math.min(newFrom, oldFrom));
+    const hi = Math.min(this.rows, Math.max(newFrom, oldFrom));
     for (let r = lo; r < hi; r++) {
       const el = this.lineEls[r];
       if (!el) continue;
