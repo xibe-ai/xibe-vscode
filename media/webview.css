@@ -154,6 +154,47 @@ body {
   background: var(--vscode-button-hoverBackground);
 }
 
+.agentty-btn-secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+.agentty-btn-secondary:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.agentty-setup {
+  padding: 20px 16px;
+  max-width: 480px;
+  font-family: var(--vscode-font-family);
+}
+.agentty-setup-title {
+  font-size: 1.2em;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+  margin-bottom: 8px;
+}
+.agentty-setup-body {
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+.agentty-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.agentty-setup-hint {
+  font-family: var(--agentty-font);
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-textCodeBlock-background);
+  padding: 8px 10px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
 /* Thin, theme-matched scrollbar. */
 #agentty-grid::-webkit-scrollbar {
   width: 10px;

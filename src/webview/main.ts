@@ -712,6 +712,49 @@ class Renderer {
     this.root.appendChild(box);
     this.scrollToBottom();
   }
+
+  // agentty binary wasn't found. Show a friendly setup card with actions.
+  missing(bin: string, configured: boolean): void {
+    this.root.replaceChildren();
+    const box = document.createElement("div");
+    box.className = "agentty-setup";
+
+    const h = document.createElement("div");
+    h.className = "agentty-setup-title";
+    h.textContent = "agentty isn’t installed";
+
+    const p = document.createElement("div");
+    p.className = "agentty-setup-body";
+    p.textContent = configured
+      ? `The configured binary “${bin}” wasn’t found. Fix the path or install agentty.`
+      : `Couldn’t find “agentty” on your PATH. Install it, or point the extension at the binary.`;
+
+    const actions = document.createElement("div");
+    actions.className = "agentty-setup-actions";
+    const mkBtn = (label: string, action: string, primary = false) => {
+      const b = document.createElement("button");
+      b.className =
+        "agentty-restart-btn" + (primary ? "" : " agentty-btn-secondary");
+      b.textContent = label;
+      b.addEventListener("click", () => vscode.postMessage({ type: action }));
+      return b;
+    };
+    actions.append(
+      mkBtn("Install instructions", "openInstall", true),
+      mkBtn("Locate binary…", "locateBinary"),
+      mkBtn("Open settings", "openSettings"),
+      mkBtn("Retry", "restart")
+    );
+
+    const hint = document.createElement("pre");
+    hint.className = "agentty-setup-hint";
+    hint.textContent =
+      "# quick install (Linux/macOS):\n" +
+      "curl -fsSL https://raw.githubusercontent.com/1ay1/agentty/master/install.sh | sh";
+
+    box.append(h, p, actions, hint);
+    this.root.appendChild(box);
+  }
 }
 
 // ── key encoding ──────────────────────────────────────────────────────────────
@@ -839,6 +882,9 @@ window.addEventListener("message", (ev) => {
     }
     case "fatal":
       renderer?.fatal(msg.text);
+      break;
+    case "missing":
+      renderer?.missing(msg.bin, msg.configured);
       break;
     case "exit":
       renderer?.exited(msg.code);

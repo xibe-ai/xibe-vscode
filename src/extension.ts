@@ -15,6 +15,7 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as os from "os";
+import * as fs from "fs";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 type IPty = import("@homebridge/node-pty-prebuilt-multiarch").IPty;
@@ -24,6 +25,43 @@ function loadPty() {
   // failing activation.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   return require("@homebridge/node-pty-prebuilt-multiarch") as typeof import("@homebridge/node-pty-prebuilt-multiarch");
+}
+
+// Resolve a binary spec to an absolute, executable path, or null if not found.
+// Handles an absolute/relative path (checked directly) and a bare name looked
+// up on PATH — cross-platform, honouring PATHEXT on Windows and ~ expansion.
+function resolveBinary(spec: string): string | null {
+  const expand = (p: string) =>
+    p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
+  const isExec = (p: string) => {
+    try {
+      const st = fs.statSync(p);
+      return st.isFile();
+    } catch {
+      return false;
+    }
+  };
+  const win = process.platform === "win32";
+  const exts = win
+    ? (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").split(";")
+    : [""];
+
+  const candidates = (base: string): string[] =>
+    exts.map((e) => base + e);
+
+  // Explicit path (contains a separator or is absolute): check it directly.
+  const s = expand(spec);
+  if (s.includes("/") || s.includes("\\") || path.isAbsolute(s)) {
+    for (const c of candidates(s)) if (isExec(c)) return c;
+    return null;
+  }
+
+  // Bare name: search PATH.
+  const dirs = (process.env.PATH || "").split(win ? ";" : ":").filter(Boolean);
+  for (const dir of dirs) {
+    for (const c of candidates(path.join(dir, s))) if (isExec(c)) return c;
+  }
+  return null;
 }
 
 class AgenttyPanel implements vscode.WebviewViewProvider {
@@ -76,7 +114,22 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private startAgent(): void {
     this.killPty();
     this.followAlong = this.cfg().get<boolean>("followAlong", true);
-    const bin = this.cfg().get<string>("binaryPath", "") || "agentty";
+    const configured = this.cfg().get<string>("binaryPath", "");
+    const bin = configured || "agentty";
+
+    // Verify agentty is actually available before spawning, so a missing
+    // install shows a helpful UI (install / locate / set path) instead of an
+    // opaque ENOENT stack trace.
+    const resolved = resolveBinary(bin);
+    if (!resolved) {
+      this.log.appendLine(`[agentty] binary not found: "${bin}"`);
+      this.postToWebview({
+        type: "missing",
+        bin,
+        configured: !!configured,
+      });
+      return;
+    }
 
     let ptyMod;
     try {
@@ -112,11 +165,11 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     const args = this.cfg().get<string[]>("args", []) ?? [];
 
     this.log.appendLine(
-      `[agentty] spawning "${bin}" args=${JSON.stringify(args)} ` +
+      `[agentty] spawning "${resolved}" args=${JSON.stringify(args)} ` +
         `cwd=${this.workspaceCwd()} HOST=vscode WIDTH_RESOLVED=1`
     );
     try {
-      this.pty = ptyMod.spawn(bin, args, {
+      this.pty = ptyMod.spawn(resolved, args, {
         name: "xterm-256color",
         cols: this.lastSize.cols,
         rows: this.lastSize.rows,
@@ -223,7 +276,41 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         this.log.appendLine("[agentty] restart requested from webview");
         this.startAgent();
         break;
+      case "openInstall":
+        vscode.env.openExternal(
+          vscode.Uri.parse("https://github.com/1ay1/agentty#install")
+        );
+        break;
+      case "openSettings":
+        vscode.commands.executeCommand(
+          "workbench.action.openSettings",
+          "agentty.binaryPath"
+        );
+        break;
+      case "locateBinary":
+        void this.locateBinary();
+        break;
     }
+  }
+
+  // Let the user pick the agentty binary from disk; persist to binaryPath and
+  // start.
+  private async locateBinary(): Promise<void> {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectMany: false,
+      openLabel: "Select agentty binary",
+      title: "Locate the agentty binary",
+    });
+    if (!picked || picked.length === 0) return;
+    const p = picked[0].fsPath;
+    await this.cfg().update(
+      "binaryPath",
+      p,
+      vscode.ConfigurationTarget.Global
+    );
+    this.log.appendLine(`[agentty] binaryPath set to ${p}`);
+    this.startAgent();
   }
 
   private async handleFollow(json: string): Promise<void> {
