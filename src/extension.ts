@@ -32,6 +32,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private pty?: IPty;
   private followAlong = true;
+  private flashDecoration?: vscode.TextEditorDecorationType;
   private lastSize: { cols: number; rows: number } = { cols: 80, rows: 24 };
   private readonly log: vscode.OutputChannel;
 
@@ -249,10 +250,27 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
           new vscode.Range(pos, pos),
           vscode.TextEditorRevealType.InCenterIfOutsideViewport
         );
+        this.flashLine(editor, line);
       }
     } catch {
       /* file may not exist yet (a pending write) — ignore */
     }
+  }
+
+  // Briefly highlight the line agentty just touched so the follow-along is
+  // visible — a soft background flash that fades after ~1.2s.
+  private flashLine(editor: vscode.TextEditor, line: number): void {
+    if (!this.flashDecoration) {
+      this.flashDecoration = vscode.window.createTextEditorDecorationType({
+        backgroundColor: "rgba(120,120,255,0.14)",
+        isWholeLine: true,
+      });
+    }
+    const range = new vscode.Range(line, 0, line, 0);
+    editor.setDecorations(this.flashDecoration, [range]);
+    setTimeout(() => {
+      if (this.flashDecoration) editor.setDecorations(this.flashDecoration, []);
+    }, 1200);
   }
 
   private postToWebview(msg: unknown): void {
@@ -274,8 +292,17 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     this.startAgent();
   }
 
-  public sendText(text: string): void {
+  public async sendText(text: string): Promise<void> {
+    // Make sure the agentty panel is visible and the pty is alive, then type
+    // the text so the user sees it land in the composer.
+    await vscode.commands.executeCommand("agentty.panel.focus");
+    if (!this.pty) this.startAgent();
+    // Small delay if we just spawned, so agentty is ready to receive input.
     if (this.pty) this.pty.write(text);
+  }
+
+  public isRunning(): boolean {
+    return this.pty !== undefined;
   }
 
   private html(webview: vscode.Webview): string {
@@ -326,18 +353,80 @@ export function activate(ctx: vscode.ExtensionContext): void {
     })
   );
 
+  // Status-bar item: click to focus the agentty panel.
+  const status = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    100
+  );
+  status.text = "$(sparkle) agentty";
+  status.tooltip = "Focus the agentty panel";
+  status.command = "agentty.focus";
+  status.show();
+  ctx.subscriptions.push(status);
+
+  // Relative path of a URI within the workspace, for @-references agentty
+  // understands.
+  const rel = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, false);
+
   ctx.subscriptions.push(
     vscode.commands.registerCommand("agentty.focus", () => {
       vscode.commands.executeCommand("agentty.panel.focus");
     }),
     vscode.commands.registerCommand("agentty.restart", () => panel.restart()),
+
+    // Send the current selection with a file:line reference.
     vscode.commands.registerCommand("agentty.sendSelection", () => {
       const ed = vscode.window.activeTextEditor;
-      if (!ed) return;
+      if (!ed || ed.selection.isEmpty) {
+        vscode.window.showInformationMessage("agentty: no selection to send.");
+        return;
+      }
       const sel = ed.document.getText(ed.selection);
-      if (!sel) return;
-      const rel = vscode.workspace.asRelativePath(ed.document.uri);
-      panel.sendText(`Look at @${rel}:\n\`\`\`\n${sel}\n\`\`\`\n`);
+      const path = rel(ed.document.uri);
+      const startLine = ed.selection.start.line + 1;
+      const endLine = ed.selection.end.line + 1;
+      const loc = startLine === endLine ? `${path}:${startLine}` : `${path}:${startLine}-${endLine}`;
+      const lang = ed.document.languageId;
+      panel.sendText(`Look at @${loc}\n\`\`\`${lang}\n${sel}\n\`\`\`\n`);
+    }),
+
+    // Add the active file as an @-reference (no body — agentty reads it).
+    vscode.commands.registerCommand("agentty.addActiveFile", () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!ed) {
+        vscode.window.showInformationMessage("agentty: no active file.");
+        return;
+      }
+      panel.sendText(`@${rel(ed.document.uri)} `);
+    }),
+
+    // Add a file picked from the explorer/command context.
+    vscode.commands.registerCommand(
+      "agentty.addFile",
+      (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
+        const targets = uris && uris.length ? uris : uri ? [uri] : [];
+        if (targets.length === 0) return;
+        const refs = targets.map((u) => `@${rel(u)}`).join(" ");
+        panel.sendText(refs + " ");
+      }
+    ),
+
+    // Ask agentty to explain / fix the selection (quick actions).
+    vscode.commands.registerCommand("agentty.explainSelection", () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!ed || ed.selection.isEmpty) return;
+      const path = rel(ed.document.uri);
+      const startLine = ed.selection.start.line + 1;
+      panel.sendText(`Explain @${path}:${startLine} — what does this do?\n`);
+    }),
+    vscode.commands.registerCommand("agentty.fixSelection", () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!ed || ed.selection.isEmpty) return;
+      const path = rel(ed.document.uri);
+      const startLine = ed.selection.start.line + 1;
+      const endLine = ed.selection.end.line + 1;
+      const loc = startLine === endLine ? `${path}:${startLine}` : `${path}:${startLine}-${endLine}`;
+      panel.sendText(`Fix @${loc}\n`);
     })
   );
 }

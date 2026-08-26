@@ -103,6 +103,33 @@ binary for offline decoder testing:
 node capture.mjs /path/to/agentty   # writes /tmp/agentty-grid-capture.bin
 ```
 
+## Workspace integration
+
+agentty runs inside VS Code and is wired into the editor, not boxed off in a
+panel:
+
+- **Follow-along** — when the agent touches a file it opens in a real editor tab
+  and the touched line **flashes** so you can watch it work.
+- **Send to agent** from the editor:
+  - Right-click a selection → **Send Selection**, **Explain Selection**, **Fix
+    Selection** (or `⌘⇧L` / `Ctrl+Shift+L`). Sends a `@file:line` reference plus
+    a fenced snippet.
+  - Right-click a file/tab → **Add File(s) as Reference** → inserts `@path` into
+    the composer.
+- **Status bar** — a `✨ agentty` item; click to focus the panel (`⌘⇧A` /
+  `Ctrl+Shift+A`).
+- The panel spawns agentty scoped to the **workspace root** and inherits your
+  environment.
+
+## Performance
+
+- pty output is **coalesced** per macrotask and DOM writes are **batched into a
+  single animation frame** (dirty-row set), so a burst of streaming frames
+  repaints each changed row at most once per frame.
+- **Width-resolved** grid mode (`AGENTTY_GRID_WIDTH_RESOLVED=1`) means the host
+  needs no wcwidth on the render hot path — one codepoint = one column.
+- Resize is **debounced** and only sent on an actual size change.
+
 ## Settings
 
 | Setting | Default | Meaning |

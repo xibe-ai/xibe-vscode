@@ -49,6 +49,22 @@
       {
         "command": "agentty.sendSelection",
         "title": "agentty: Send Selection to Agent"
+      },
+      {
+        "command": "agentty.addActiveFile",
+        "title": "agentty: Add Active File as Reference"
+      },
+      {
+        "command": "agentty.addFile",
+        "title": "agentty: Add File(s) as Reference"
+      },
+      {
+        "command": "agentty.explainSelection",
+        "title": "agentty: Explain Selection"
+      },
+      {
+        "command": "agentty.fixSelection",
+        "title": "agentty: Fix Selection"
       }
     ],
     "menus": {
@@ -56,10 +72,45 @@
         {
           "command": "agentty.sendSelection",
           "when": "editorHasSelection",
+          "group": "agentty@1"
+        },
+        {
+          "command": "agentty.explainSelection",
+          "when": "editorHasSelection",
+          "group": "agentty@2"
+        },
+        {
+          "command": "agentty.fixSelection",
+          "when": "editorHasSelection",
+          "group": "agentty@3"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "agentty.addActiveFile",
+          "group": "agentty"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "agentty.addFile",
           "group": "agentty"
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "agentty.focus",
+        "key": "ctrl+shift+a",
+        "mac": "cmd+shift+a"
+      },
+      {
+        "command": "agentty.sendSelection",
+        "key": "ctrl+shift+l",
+        "mac": "cmd+shift+l",
+        "when": "editorHasSelection"
+      }
+    ],
     "configuration": {
       "title": "agentty",
       "properties": {

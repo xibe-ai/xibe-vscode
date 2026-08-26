@@ -116,6 +116,9 @@ class Renderer {
   private fedOps = 0;
   private reports = 0;
   private loggedWR = false;
+  private dirtyRows = new Set<number>();
+  private blanksDirty = false;
+  private paintScheduled = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -158,8 +161,39 @@ class Renderer {
           `histLines=${this.history.childElementCount} liveLines=${this.lineEls.length}`
       );
     }
+    this.schedulePaint();
+  }
+
+  // Batch all DOM writes into ONE animation frame. A burst of grid frames may
+  // touch the same rows repeatedly; we only repaint each dirty row ONCE per
+  // frame, then hide trailing blanks / render the cursor / scroll a single
+  // time. This is the big streaming-perf win — no synchronous DOM thrash per
+  // decoded frame.
+  private schedulePaint(): void {
+    if (this.paintScheduled) return;
+    this.paintScheduled = true;
+    requestAnimationFrame(() => this.flushPaint());
+  }
+
+  private flushPaint(): void {
+    this.paintScheduled = false;
+    if (this.dirtyRows.size > 0) {
+      // Repaint dirty rows in ascending order (better for layout locality).
+      const rows = Array.from(this.dirtyRows).sort((a, b) => a - b);
+      this.dirtyRows.clear();
+      for (const r of rows) this.renderLine(r);
+    }
+    if (this.blanksDirty) {
+      this.blanksDirty = false;
+      this.hideTrailingBlanks();
+    }
     this.renderCursor();
     this.scrollToBottom();
+  }
+
+  // Mark a live row for repaint on the next flush.
+  private markDirty(r: number): void {
+    if (r >= 0 && r < this.lineEls.length) this.dirtyRows.add(r);
   }
 
   // Draw a block cursor as a class on the target line's cell. Cheap and
@@ -251,10 +285,10 @@ class Renderer {
       for (let r = 0; r < this.rows; r++) {
         if (this.grid[r].length > cols) this.grid[r].length = cols;
         while (this.grid[r].length < cols) this.grid[r].push({ ...BLANK });
-        this.paintLine(r);
+        this.markDirty(r);
       }
     }
-    this.hideTrailingBlanks();
+    this.blanksDirty = true;
   }
 
   // Append blank rows (with DOM lines) until the grid is `target` tall.
@@ -265,7 +299,7 @@ class Renderer {
       el.className = "agentty-line";
       this.live.appendChild(el);
       this.lineEls.push(el);
-      this.paintLine(this.grid.length - 1);
+      // New blank row — no content yet, no need to render until a diff paints.
     }
   }
 
@@ -275,8 +309,8 @@ class Renderer {
         cell.ch = " ";
         cell.style = 0;
       }
-    for (let r = 0; r < this.rows; r++) this.paintLine(r);
-    this.hideTrailingBlanks();
+    for (let r = 0; r < this.rows; r++) this.markDirty(r);
+    this.blanksDirty = true;
   }
 
   private paintRuns(runs: CellRun[], widthResolved = false): void {
@@ -327,8 +361,8 @@ class Renderer {
       }
       touched.add(run.row);
     }
-    for (const r of touched) this.paintLine(r);
-    this.hideTrailingBlanks();
+    for (const r of touched) this.markDirty(r);
+    this.blanksDirty = true;
   }
 
   // Collapse ONLY the run of trailing all-blank lines (below the last content
@@ -370,9 +404,10 @@ class Renderer {
       this.grid.splice(0, n);
       this.rows -= n; // live region shrank by n
       // Repaint the remaining live lines (their row indices shifted up by n).
-      for (let r = 0; r < this.rows; r++) this.paintLine(r);
+      for (let r = 0; r < this.rows; r++) this.markDirty(r);
     }
     if (runs.length > 0) this.paintRuns(runs);
+    this.blanksDirty = true;
 
     const MAX_HISTORY = 10000;
     while (this.history.childElementCount > MAX_HISTORY)
@@ -402,7 +437,9 @@ class Renderer {
   }
 
   // ── DOM painting ────────────────────────────────────────────────────────────
-  private paintLine(r: number): void {
+  // Actually write row `r`'s DOM (called from the batched flush). Prefer
+  // markDirty(r) from paint paths so this runs at most once per frame.
+  private renderLine(r: number): void {
     const el = this.lineEls[r];
     if (!el) return;
     const row = this.grid[r];
