@@ -115,6 +115,7 @@ class Renderer {
   private fedBytes = 0;
   private fedOps = 0;
   private reports = 0;
+  private loggedWR = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -279,6 +280,10 @@ class Renderer {
   }
 
   private paintRuns(runs: CellRun[], widthResolved = false): void {
+    if (!this.loggedWR) {
+      this.loggedWR = true;
+      hostLog(`paintRuns: widthResolved=${widthResolved}`);
+    }
     const touched = new Set<number>();
     for (const run of runs) {
       if (run.row < 0 || run.row >= this.rows) continue;
@@ -401,23 +406,66 @@ class Renderer {
     const el = this.lineEls[r];
     if (!el) return;
     const row = this.grid[r];
-    // Coalesce adjacent same-style cells into one span (far fewer DOM nodes).
+    // Build spans. A browser renders emoji/box-drawing/CJK at their NATURAL
+    // pixel width, which rarely equals the 1ch/2ch the grid model assigns — so
+    // we can't just concatenate glyphs and trust the font (that drift is what
+    // pushed the composer border off-screen). Instead we PIN width per span:
+    //   • a span of narrow (width-1) cells is coalesced and sized width:Nch;
+    //   • each wide glyph (its trailing column is an empty "" cell) becomes its
+    //     own inline-block sized to exactly 2ch.
+    // With width-resolved frames the empty "" cell tells us precisely where the
+    // wide glyphs are.
     const frag = document.createDocumentFragment();
     let c = 0;
     while (c < this.cols) {
       const sid = row[c].style;
+      // A wide glyph = a non-empty cell immediately followed by an empty ""
+      // cell (the continuation). Emit it as a 2ch inline-block.
+      const isWide =
+        row[c].ch !== "" &&
+        c + 1 < this.cols &&
+        row[c + 1].ch === "" &&
+        row[c + 1].style === sid;
+      if (isWide) {
+        const span = document.createElement("span");
+        span.className = "agentty-cell agentty-wide";
+        this.applyStyle(span, sid);
+        span.textContent = row[c].ch;
+        frag.appendChild(span);
+        c += 2;
+        continue;
+      }
+      // Coalesce a run of same-style NARROW cells (skip empty continuation
+      // cells defensively).
       let text = "";
+      let ncols = 0;
       const start = c;
       while (c < this.cols && row[c].style === sid) {
-        // Empty string = trailing half of a wide glyph; the glyph itself
-        // already spans 2 columns, so append nothing (don't widen the run).
+        // Stop the narrow run if we hit a wide glyph so it gets its own span.
+        const nextWide =
+          row[c].ch !== "" &&
+          c + 1 < this.cols &&
+          row[c + 1].ch === "" &&
+          row[c + 1].style === sid;
+        if (nextWide && c > start) break;
+        if (nextWide) break; // (start==c handled by the isWide branch next loop)
         if (row[c].ch !== "") text += row[c].ch;
+        ncols++;
         c++;
       }
-      // Trailing all-default run: skip if it's just blanks to the EOL.
+      if (ncols === 0) {
+        c++; // safety: never stall
+        continue;
+      }
+      // Trailing all-default blank run to EOL: skip (keeps the line short).
       if (sid === 0 && c === this.cols && text.trim() === "" && start > 0) break;
       const span = document.createElement("span");
       span.className = "agentty-cell";
+      // Pin the span to EXACTLY ncols columns. Box-drawing/symbol glyphs can
+      // render wider than 1ch in the browser font and, accumulated across a
+      // row, push the right border off-screen. inline-block + width:Nch forces
+      // the run to occupy exactly its column span regardless of glyph metrics.
+      span.style.width = ncols + "ch";
       this.applyStyle(span, sid);
       span.textContent = text;
       frag.appendChild(span);

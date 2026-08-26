@@ -75,7 +75,9 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private startAgent(): void {
     this.killPty();
     this.followAlong = this.cfg().get<boolean>("followAlong", true);
-    const bin = this.cfg().get<string>("binaryPath", "agentty") || "agentty";
+    const bin =
+      this.cfg().get<string>("binaryPath", "") ||
+      "/home/ayush/projects/agentty/build/agentty";
 
     let ptyMod;
     try {
@@ -106,7 +108,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     };
 
     this.log.appendLine(
-      `[agentty] spawning "${bin}" cwd=${this.workspaceCwd()} HOST=vscode`
+      `[agentty] spawning "${bin}" cwd=${this.workspaceCwd()} HOST=vscode WIDTH_RESOLVED=1`
     );
     try {
       this.pty = ptyMod.spawn(bin, [], {

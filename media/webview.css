@@ -92,8 +92,24 @@ body {
 }
 
 .agentty-cell {
+  display: inline-block;
   white-space: pre;
   font-family: inherit;
+  vertical-align: top;
+  overflow: hidden;
+  /* Ligatures would merge adjacent glyphs and break the cell grid. */
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+/* A wide glyph occupies exactly two columns regardless of its natural glyph
+   width in the browser font — pin it so emoji/CJK/symbols can't drift the row. */
+.agentty-cell.agentty-wide {
+  display: inline-block;
+  width: 2ch;
+  overflow: hidden;
+  text-align: left;
+  vertical-align: top;
 }
 
 /* Bell: a brief accent flash of the panel edge. */
