@@ -116,8 +116,20 @@
       "properties": {
         "agentty.binaryPath": {
           "type": "string",
-          "default": "agentty",
-          "description": "Path to the agentty binary. Defaults to `agentty` on PATH."
+          "default": "",
+          "description": "Path to the agentty binary. Empty = `agentty` on PATH."
+        },
+        "agentty.args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Extra command-line arguments passed to agentty on launch, e.g. `[\"--sandbox\", \"off\", \"-w\", \"/\"]`. Each flag and its value are separate array entries."
+        },
+        "agentty.env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "markdownDescription": "Extra environment variables for the agentty process, e.g. `{ \"ANTHROPIC_API_KEY\": \"...\" }`. Merged over the inherited environment."
         },
         "agentty.followAlong": {
           "type": "boolean",

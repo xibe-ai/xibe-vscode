@@ -134,9 +134,17 @@ panel:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `agentty.binaryPath` | `agentty` | Path to the agentty binary. |
+| `agentty.binaryPath` | `agentty` | Path to the agentty binary (empty = on PATH). |
+| `agentty.args` | `[]` | Extra CLI args, e.g. `["--sandbox", "off", "-w", "/"]`. |
+| `agentty.env` | `{}` | Extra env vars for the agent, e.g. `{ "ANTHROPIC_API_KEY": "..." }`. |
 | `agentty.followAlong` | `true` | Open files the agent touches as it works. |
 | `agentty.fontFamily` | `""` | Grid font; empty inherits the editor font. |
+
+Changing `args`, `env`, or `binaryPath` **restarts the agent automatically** so
+the new launch config takes effect. The agentty binary runs as a **managed
+child of the VS Code extension host** — it's spawned via a pty inside the
+extension process tree and is killed when the panel closes or the extension
+deactivates, never left running standalone.
 
 ## Status
 

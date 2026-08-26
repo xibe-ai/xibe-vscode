@@ -76,9 +76,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private startAgent(): void {
     this.killPty();
     this.followAlong = this.cfg().get<boolean>("followAlong", true);
-    const bin =
-      this.cfg().get<string>("binaryPath", "") ||
-      "/home/ayush/projects/agentty/build/agentty";
+    const bin = this.cfg().get<string>("binaryPath", "") || "agentty";
 
     let ptyMod;
     try {
@@ -106,13 +104,19 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       AGENTTY_GRID_WIDTH_RESOLVED: "1",
       // Make sure agentty knows the workspace root even if launched elsewhere.
       AGENTTY_WORKSPACE: this.workspaceCwd(),
+      // User-configured extra environment.
+      ...(this.cfg().get<Record<string, string>>("env", {}) ?? {}),
     };
 
+    // User-configured launch arguments, e.g. ["--sandbox", "off", "-w", "/"].
+    const args = this.cfg().get<string[]>("args", []) ?? [];
+
     this.log.appendLine(
-      `[agentty] spawning "${bin}" cwd=${this.workspaceCwd()} HOST=vscode WIDTH_RESOLVED=1`
+      `[agentty] spawning "${bin}" args=${JSON.stringify(args)} ` +
+        `cwd=${this.workspaceCwd()} HOST=vscode WIDTH_RESOLVED=1`
     );
     try {
-      this.pty = ptyMod.spawn(bin, [], {
+      this.pty = ptyMod.spawn(bin, args, {
         name: "xterm-256color",
         cols: this.lastSize.cols,
         rows: this.lastSize.rows,
@@ -288,6 +292,13 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     }
   }
 
+  // Called when the extension deactivates (window close, disable, reload) so
+  // the agentty child never orphans — it lives and dies with the extension
+  // host process, not as a standalone.
+  public dispose(): void {
+    this.killPty();
+  }
+
   public restart(): void {
     this.startAgent();
   }
@@ -347,9 +358,26 @@ function getNonce(): string {
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const panel = new AgenttyPanel(ctx);
+  // Bind the agentty child's lifecycle to the extension: on deactivate VS Code
+  // disposes this, which kills the pty. No standalone / orphaned process.
+  ctx.subscriptions.push({ dispose: () => panel.dispose() });
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider(AgenttyPanel.viewId, panel, {
       webviewOptions: { retainContextWhenHidden: true },
+    })
+  );
+
+  // Restart the agent when its launch-affecting settings change, so new args /
+  // env / binary take effect without a manual restart.
+  ctx.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (
+        e.affectsConfiguration("agentty.args") ||
+        e.affectsConfiguration("agentty.env") ||
+        e.affectsConfiguration("agentty.binaryPath")
+      ) {
+        panel.restart();
+      }
     })
   );
 
