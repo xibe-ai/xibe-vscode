@@ -65,6 +65,49 @@ function resolveBinary(spec: string): string | null {
   return null;
 }
 
+// Coerce a user-supplied `agentty.args` value into a clean argv array.
+// Accepts the correct form (array of strings) and forgives common mistakes:
+//   "--sandbox off -w /"          one string                → split
+//   ["--sandbox, off, -w, /"]     one comma-jammed element  → re-split
+//   ["--sandbox off", "-w /"]     space-jammed elements     → re-split
+// Splits on whitespace and commas while honouring simple quoting.
+function normaliseArgs(raw: unknown): string[] {
+  const splitTokens = (s: string): string[] => {
+    const out: string[] = [];
+    const re = /"([^"]*)"|'([^']*)'|[^\s,]+/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s)) !== null) out.push(m[1] ?? m[2] ?? m[0]);
+    return out;
+  };
+  if (typeof raw === "string") return splitTokens(raw);
+  if (Array.isArray(raw)) {
+    // Special case: a single element that is itself a JSON array string, e.g.
+    // ['["--sandbox", "off"]'] — parse it and recurse.
+    if (
+      raw.length === 1 &&
+      typeof raw[0] === "string" &&
+      raw[0].trim().startsWith("[")
+    ) {
+      try {
+        const parsed = JSON.parse(raw[0]);
+        if (Array.isArray(parsed)) return normaliseArgs(parsed);
+      } catch {
+        /* fall through to the generic path */
+      }
+    }
+    const flat: string[] = [];
+    for (const item of raw) {
+      const s = String(item);
+      // A clean element ("-w", "/", a path without spaces) passes through; an
+      // element still holding a comma/space was mis-entered — re-split it.
+      if (/[,\s]/.test(s)) flat.push(...splitTokens(s));
+      else if (s.length > 0) flat.push(s);
+    }
+    return flat;
+  }
+  return [];
+}
+
 // Seed VS Code's view-location customization so the agentty container docks in
 // the secondary (right) side bar by default. Runs ONCE (guarded via
 // globalState) and MERGES — never overwrites the user's other view moves, and
@@ -213,8 +256,14 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       ...(this.cfg().get<Record<string, string>>("env", {}) ?? {}),
     };
 
-    // User-configured launch arguments, e.g. ["--sandbox", "off", "-w", "/"].
-    const args = this.cfg().get<string[]>("args", []) ?? [];
+    // User-configured launch arguments. The correct form is a JSON array of
+    // separate strings: ["--sandbox", "off", "-w", "/"]. But people often
+    // mis-enter it as ONE string ("--sandbox off -w /") or a single
+    // comma-jammed element (["--sandbox, off, -w, /"]). normaliseArgs() coerces
+    // all of these into a clean argv so a small settings mistake doesn't make
+    // agentty exit with a parse error (code 2).
+    const rawArgs = this.cfg().get<unknown>("args", []);
+    const args = normaliseArgs(rawArgs);
 
     this.log.appendLine(
       `[agentty] spawning "${resolved}" args=${JSON.stringify(args)} ` +
