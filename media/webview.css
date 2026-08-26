@@ -64,7 +64,18 @@ body {
 }
 
 .agentty-frozen {
-  /* committed scrollback — visually identical, just never repainted */
+  /* Committed scrollback — visually identical, never repainted. On a long
+     thread the history grows to thousands of lines; without this every paint's
+     scrollHeight read (scrollToBottomNow) and the browser's layout pass would
+     walk them all, so rendering slows as the thread grows.
+
+     content-visibility:auto lets the browser SKIP layout/paint/style for any
+     frozen line scrolled out of the viewport, making per-frame cost O(visible
+     rows) instead of O(total scrollback). contain-intrinsic-size reserves each
+     skipped line's height (matching min-height) so scrollHeight/scroll position
+     stay stable — no jitter as lines virtualize in and out. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.2em;
 }
 
 /* Block cursor: a caret drawn at --cursor-col on the active line. Solid and
