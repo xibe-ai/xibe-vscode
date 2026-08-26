@@ -583,6 +583,28 @@ class Renderer {
         // let compositionend deliver the final text instead (avoids double
         // input).
         if (e.isComposing || e.keyCode === 229) return;
+
+        // Terminal-standard copy: if there's a text selection and the user
+        // presses Ctrl/Cmd+C, COPY it — don't send ^C (which quits agentty).
+        // With NO selection, Ctrl+C falls through to keyToBytes → 0x03 (SIGINT).
+        const key = e.key.toLowerCase();
+        const sel = window.getSelection();
+        const hasSelection = !!sel && sel.toString().length > 0;
+        if ((e.ctrlKey || e.metaKey) && key === "c" && hasSelection) {
+          e.preventDefault();
+          e.stopPropagation();
+          const text = sel!.toString();
+          // Use the async clipboard API; fall back to postMessage so the host
+          // can copy if the webview clipboard is blocked.
+          navigator.clipboard?.writeText(text).catch(() => {
+            vscode.postMessage({ type: "copy", text });
+          });
+          return;
+        }
+        // Cmd/Ctrl+V paste is handled by the paste listener below; don't also
+        // send it as a control byte.
+        if ((e.ctrlKey || e.metaKey) && key === "v") return;
+
         const bytes = keyToBytes(e);
         if (bytes === null) return; // a key we don't translate: let it bubble
         e.preventDefault();

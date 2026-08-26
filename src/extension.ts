@@ -376,6 +376,12 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
           this.handleFollow(msg.json);
         }
         break;
+      case "copy":
+        // Fallback when the webview clipboard write is blocked.
+        if (typeof msg.text === "string") {
+          void vscode.env.clipboard.writeText(msg.text);
+        }
+        break;
       case "restart":
         this.log.appendLine("[agentty] restart requested from webview");
         this.startAgent();

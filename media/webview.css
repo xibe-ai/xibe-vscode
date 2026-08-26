@@ -26,6 +26,9 @@ body {
   /* Cells are laid out row-by-row; whitespace is significant. */
   white-space: pre;
   cursor: text;
+  /* Allow selecting rendered text so the user can copy from the grid. */
+  user-select: text;
+  -webkit-user-select: text;
   /* Terminal/buffer model: agentty emits the WHOLE conversation as one tall
      growing grid (not a fixed viewport), so we render it as a plain scrollable
      document, top-aligned, and keep the view stuck to the bottom (the
