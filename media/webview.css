@@ -14,7 +14,9 @@ body {
   height: 100vh;
   width: 100vw;
   overflow-y: auto;
-  overflow-x: hidden;
+  /* When the panel is narrower than the min column count, scroll horizontally
+     rather than wrap/clip agentty's logo + UI. */
+  overflow-x: auto;
   outline: none;
   padding: 4px 6px;
   box-sizing: border-box;
@@ -34,6 +36,10 @@ body {
 
 .agentty-content {
   display: block;
+  /* Size to content so horizontal overflow triggers a scrollbar instead of
+     clipping when the panel is narrower than the grid's column count. */
+  width: max-content;
+  min-width: 100%;
 }
 
 .agentty-history,

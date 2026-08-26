@@ -626,10 +626,13 @@ class Renderer {
     this.measureCell();
     const w = this.root.clientWidth - 12; // padding
     const h = this.root.clientHeight - 8;
-    const cols = Math.max(20, Math.floor(w / this.cellW));
+    // Floor the column count so agentty always has room for its logo + core UI
+    // (~52 cols). If the panel is narrower than that, we render at the floor
+    // and let the surface scroll horizontally rather than wrap/clip the logo.
+    const MIN_COLS = 54;
+    const fitCols = Math.floor(w / this.cellW);
+    const cols = Math.max(MIN_COLS, fitCols);
     const rows = Math.max(6, Math.floor(h / this.cellH));
-    // Only notify on an actual change — a no-op resize would make agentty
-    // needlessly repaint.
     if (cols === this.lastSentCols && rows === this.lastSentRows) return;
     this.lastSentCols = cols;
     this.lastSentRows = rows;

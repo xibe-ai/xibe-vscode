@@ -20,7 +20,7 @@
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
-      "activitybar": [
+      "auxiliarybar": [
         {
           "id": "agentty",
           "title": "agentty",
@@ -33,7 +33,9 @@
         {
           "type": "webview",
           "id": "agentty.panel",
-          "name": "agentty"
+          "name": "agentty",
+          "initialSize": 2,
+          "visibility": "visible"
         }
       ]
     },

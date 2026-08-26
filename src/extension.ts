@@ -364,6 +364,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
   status.show();
   ctx.subscriptions.push(status);
 
+  // Open the right (secondary) side bar and reveal the panel on activation, so
+  // agentty is docked on the right and visible without a manual step.
+  void vscode.commands
+    .executeCommand("workbench.action.focusAuxiliaryBar")
+    .then(undefined, () => {
+      /* older VS Code without the aux bar — ignore */
+    });
+
   // Relative path of a URI within the workspace, for @-references agentty
   // understands.
   const rel = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, false);
