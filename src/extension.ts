@@ -343,16 +343,24 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         this.log.appendLine("[webview] " + String(msg.text));
         break;
       case "ready":
-        // Webview mounted and listening — NOW spawn agentty so its first
-        // frame lands in a live listener. Guard against a double-spawn if
-        // the webview re-sends ready (retainContextWhenHidden re-show).
+        // Webview mounted and listening. Spawn agentty so its first frame lands
+        // in a live listener. If the webview RELOADED while a pty is still
+        // alive (retainContextWhenHidden re-show, devtools reload, theme
+        // change), the new webview has a FRESH, EMPTY decoder that missed every
+        // prior frame — ongoing diffs would render into nothing (the stuck /
+        // blank panel). Restart the agent so the fresh decoder gets a full
+        // repaint from the top.
         this.log.appendLine("[agentty] webview ready — starting agent");
-        if (!this.pty) this.startAgent();
+        this.startAgent();
         break;
       case "input":
         // Keystrokes (already encoded as the bytes agentty expects).
         if (this.pty && typeof msg.data === "string") {
-          this.pty.write(Buffer.from(msg.data, "base64").toString("binary"));
+          try {
+            this.pty.write(Buffer.from(msg.data, "base64").toString("binary"));
+          } catch {
+            /* pty may be mid-exit — drop the keystroke rather than throw */
+          }
         }
         break;
       case "resize":

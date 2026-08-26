@@ -124,6 +124,13 @@ const OSC5379 = [0x1b, 0x5d, 0x35, 0x33, 0x37, 0x39, 0x3b];
 
 const MAX_STYLES = 4096;
 const PROTO_VER = 2;
+// A real grid frame is at most a few hundred KB (a full 500x200 repaint). Cap
+// the declared length far above that but well below "buffer forever": a length
+// beyond this is a corrupt/desynced marker, so we skip it and resync.
+const MAX_FRAME_LEN = 8 * 1024 * 1024;
+// If a buffered partial frame exceeds this without completing, the stream is
+// desynced — drop the tail and resync rather than growing memory unbounded.
+const MAX_TAIL = 16 * 1024 * 1024;
 
 /**
  * Stateful decoder. Feed raw pty bytes; get back GridOps. The style table is
@@ -137,6 +144,12 @@ export class GridDecoder {
 
   /** Feed a chunk of pty output; returns the ops it completes. */
   feed(chunk: Uint8Array): GridOp[] {
+    // Guard against an unbounded tail: if a partial frame never completes
+    // (desynced stream), drop it and resync from the new chunk rather than
+    // growing memory forever and wedging all future decoding.
+    if (this.tail.length + chunk.length > MAX_TAIL) {
+      this.tail = EMPTY;
+    }
     const buf =
       this.tail.length === 0 ? chunk : concat(this.tail, chunk);
     this.tail = EMPTY;
@@ -176,6 +189,14 @@ export class GridDecoder {
             (buf[i + 5] << 16) |
             (buf[i + 6] << 24)) >>>
           0;
+        // Sanity cap: a real grid frame is at most a few hundred KB. A wildly
+        // large length means a corrupt/desynced 'ESC _ G' (e.g. those bytes
+        // appeared inside binary data we mis-scanned). Buffering for it would
+        // wedge the decoder forever, so skip this marker and resync.
+        if (len > MAX_FRAME_LEN) {
+          i += 3; // past 'ESC _ G'; keep scanning for the next real frame
+          continue;
+        }
         const bodyStart = i + 7;
         const frameEnd = bodyStart + len + 2; // + trailing ESC \
         if (frameEnd > n) {

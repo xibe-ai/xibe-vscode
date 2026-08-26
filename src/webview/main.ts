@@ -175,22 +175,34 @@ class Renderer {
 
   private flushPaint(): void {
     this.paintScheduled = false;
-    if (this.dirtyRows.size > 0) {
-      // Repaint dirty rows in ascending order (better for layout locality).
-      const rows = Array.from(this.dirtyRows).sort((a, b) => a - b);
-      this.dirtyRows.clear();
-      for (const r of rows) this.renderLine(r);
+    try {
+      if (this.dirtyRows.size > 0) {
+        // Repaint dirty rows in ascending order (better for layout locality).
+        const rows = Array.from(this.dirtyRows).sort((a, b) => a - b);
+        this.dirtyRows.clear();
+        for (const r of rows) {
+          try {
+            this.renderLine(r);
+          } catch (e) {
+            // One bad row must never freeze the whole panel.
+            hostLog("renderLine error row=" + r + ": " + String(e));
+          }
+        }
+      }
+      if (this.blanksDirty) {
+        this.blanksDirty = false;
+        this.hideTrailingBlanks();
+      }
+      this.renderCursor();
+      // Scroll SYNCHRONOUSLY here — the DOM writes above are done, so reading
+      // scrollHeight now yields the true post-layout height. A second rAF would
+      // measure a height that a later flush has already invalidated, which is
+      // what let the composer slip below the fold.
+      this.scrollToBottomNow();
+    } catch (e) {
+      // Never let a paint exception escape the rAF and stall rendering.
+      hostLog("flushPaint error: " + String(e));
     }
-    if (this.blanksDirty) {
-      this.blanksDirty = false;
-      this.hideTrailingBlanks();
-    }
-    this.renderCursor();
-    // Scroll SYNCHRONOUSLY here — the DOM writes above are done, so reading
-    // scrollHeight now yields the true post-layout height. A second rAF would
-    // measure a height that a later flush has already invalidated, which is
-    // what let the composer slip below the fold.
-    this.scrollToBottomNow();
   }
 
   // Mark a live row for repaint on the next flush.
@@ -902,9 +914,9 @@ try {
 } catch (e) {
   hostLog("WEBVIEW FATAL during boot: " + String(e));
   document.body.innerHTML =
-    '<pre style="color:var(--vscode-errorForeground);padding:8px">webview boot error: ' +
+    '<pre style="color:var(--vscode-errorForeground);padding:8px">agentty webview failed to start: ' +
     String(e) +
-    "</pre>";
+    "\n\nReload the window (Developer: Reload Window) to retry.</pre>";
 }
 
 let dataCount = 0;
