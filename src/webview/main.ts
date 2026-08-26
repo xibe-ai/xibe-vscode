@@ -106,8 +106,6 @@ class Renderer {
   private cellH = 17;
   private cursor: Cursor = { row: 0, col: 0, visible: false };
   private stickToBottom = true; // auto-scroll to newest unless user scrolled up
-  private suppressScrollEvent = false;
-  private scrollPending = false;
   private resizeTimer: number | undefined;
   private lastSentCols = 0;
   private lastSentRows = 0;
@@ -188,7 +186,11 @@ class Renderer {
       this.hideTrailingBlanks();
     }
     this.renderCursor();
-    this.scrollToBottom();
+    // Scroll SYNCHRONOUSLY here — the DOM writes above are done, so reading
+    // scrollHeight now yields the true post-layout height. A second rAF would
+    // measure a height that a later flush has already invalidated, which is
+    // what let the composer slip below the fold.
+    this.scrollToBottomNow();
   }
 
   // Mark a live row for repaint on the next flush.
@@ -533,20 +535,22 @@ class Renderer {
   }
 
   private scrollToBottom(): void {
-    // Keep the newest content (the composer) in view while stuck to the bottom.
-    // Coalesce into ONE pending rAF so a burst of frames doesn't schedule a
-    // dozen competing scrolls (the jumpiness). The scroll happens post-layout
-    // so scrollHeight is accurate.
-    if (!this.stickToBottom || this.scrollPending) return;
-    this.scrollPending = true;
+    // Deferred variant for callers outside the paint flush (resize, fatal):
+    // schedule a flush which scrolls synchronously after layout.
+    this.schedulePaint();
+  }
+
+  // Synchronous scroll to the newest content. Call only after the DOM for this
+  // frame is written (inside flushPaint) so scrollHeight is accurate.
+  private scrollToBottomNow(): void {
+    if (!this.stickToBottom) return;
+    this.root.scrollTop = this.root.scrollHeight;
+    // One more on the next frame catches any late layout (fonts finishing,
+    // a freshly-grown surface): reading scrollHeight here can occasionally
+    // precede the browser's final reflow, which is the "sometimes" the
+    // composer slipped below. The re-assert is a no-op when already settled.
     requestAnimationFrame(() => {
-      this.scrollPending = false;
-      if (!this.stickToBottom) return;
-      this.suppressScrollEvent = true;
-      this.root.scrollTop = this.root.scrollHeight;
-      setTimeout(() => {
-        this.suppressScrollEvent = false;
-      }, 0);
+      if (this.stickToBottom) this.root.scrollTop = this.root.scrollHeight;
     });
   }
 
@@ -622,16 +626,25 @@ class Renderer {
       this.root.classList.remove("agentty-focused");
     });
 
-    // Track whether the user has scrolled away from the bottom. While stuck to
-    // the bottom, new frames auto-scroll (composer stays visible). If the user
-    // scrolls up to read history, stop auto-scrolling until they return to the
-    // bottom. Our own programmatic scrolls set suppressScrollEvent so they
-    // don't count as user intent.
+    // Stick-to-bottom is intent-based and robust against our own programmatic
+    // scrolls. A real user scroll UP (wheel, drag, PageUp) detaches so they can
+    // read history; returning to (near) the bottom re-attaches. We DON'T flip
+    // state from the generic scroll event alone (our own scrollTop writes fire
+    // it too) — instead we detach on explicit user-up gestures and re-attach
+    // whenever the scroll position is genuinely at the bottom.
+    this.root.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.deltaY < 0) this.stickToBottom = false; // scrolling up
+      },
+      { passive: true }
+    );
     this.root.addEventListener("scroll", () => {
-      if (this.suppressScrollEvent) return;
       const dist =
         this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight;
-      this.stickToBottom = dist < 24;
+      // At the bottom (within a line) → (re)attach. This also re-attaches after
+      // the user scrolls back down manually.
+      if (dist <= this.cellH + 2) this.stickToBottom = true;
     });
   }
 
