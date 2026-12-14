@@ -1,7 +1,7 @@
 // extension.ts — the VS Code extension host side.
 //
-// Responsibilities (mirrors agentty-mode/agentty-agent.el):
-//   • Spawn agentty in a real pty with AGENTTY_HOST=vscode, so it emits the
+// Responsibilities (mirrors xibe-mode/xibe-agent.el):
+//   • Spawn xibe in a real pty with XIBE_HOST=vscode, so it emits the
 //     binary grid protocol instead of ANSI.
 //   • Host a WebviewView that renders the grid natively (src/webview) and
 //     bridge pty<->webview: raw bytes down, keystrokes + resize up.
@@ -65,7 +65,30 @@ function resolveBinary(spec: string): string | null {
   return null;
 }
 
-// Coerce a user-supplied `agentty.args` value into a clean argv array.
+// Was a setting explicitly set at any scope (vs. just its contributed default)?
+function isExplicitlySet(section: string, key: string): boolean {
+  const i = vscode.workspace.getConfiguration(section).inspect(key);
+  if (!i) return false;
+  return (
+    i.globalValue !== undefined ||
+    i.workspaceValue !== undefined ||
+    i.workspaceFolderValue !== undefined ||
+    i.globalLanguageValue !== undefined ||
+    i.workspaceLanguageValue !== undefined ||
+    i.workspaceFolderLanguageValue !== undefined
+  );
+}
+
+// Read `xibe.<key>`; if it isn't explicitly set but the legacy pre-rename
+// `agentty.<key>` is, use that instead so existing user settings keep working.
+function readSetting<T>(key: string, def: T): T {
+  if (!isExplicitlySet("xibe", key) && isExplicitlySet("agentty", key)) {
+    return vscode.workspace.getConfiguration("agentty").get<T>(key, def);
+  }
+  return vscode.workspace.getConfiguration("xibe").get<T>(key, def);
+}
+
+// Coerce a user-supplied `xibe.args` value into a clean argv array.
 // Accepts the correct form (array of strings) and forgives common mistakes:
 //   "--sandbox off -w /"          one string                → split
 //   ["--sandbox, off, -w, /"]     one comma-jammed element  → re-split
@@ -108,15 +131,15 @@ function normaliseArgs(raw: unknown): string[] {
   return [];
 }
 
-// Seed VS Code's view-location customization so the agentty container docks in
+// Seed VS Code's view-location customization so the xibe container docks in
 // the secondary (right) side bar by default. Runs ONCE (guarded via
 // globalState) and MERGES — never overwrites the user's other view moves, and
-// does nothing if the user has already placed agentty somewhere themselves.
+// does nothing if the user has already placed xibe somewhere themselves.
 async function seedRightDock(ctx: vscode.ExtensionContext): Promise<void> {
-  const SEEDED_KEY = "agentty.seededRightDock.v1";
+  const SEEDED_KEY = "xibe.seededRightDock.v1";
   if (ctx.globalState.get<boolean>(SEEDED_KEY)) return;
 
-  const CONTAINER_ID = "workbench.view.extension.agentty";
+  const CONTAINER_ID = "workbench.view.extension.xibe";
   const AUX_BAR = 2; // ViewContainerLocation: 0 Sidebar, 1 Panel, 2 AuxiliaryBar
 
   try {
@@ -149,8 +172,8 @@ async function seedRightDock(ctx: vscode.ExtensionContext): Promise<void> {
   }
 }
 
-class AgenttyPanel implements vscode.WebviewViewProvider {
-  public static readonly viewId = "agentty.panel";
+class XibePanel implements vscode.WebviewViewProvider {
+  public static readonly viewId = "xibe.panel";
 
   private view?: vscode.WebviewView;
   private pty?: IPty;
@@ -160,13 +183,13 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   private readonly log: vscode.OutputChannel;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
-    this.log = vscode.window.createOutputChannel("agentty");
+    this.log = vscode.window.createOutputChannel("xibe");
     ctx.subscriptions.push(this.log);
-    this.log.appendLine("[agentty] extension activated");
+    this.log.appendLine("[xibe] extension activated");
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
-    this.log.appendLine("[agentty] resolveWebviewView — mounting panel");
+    this.log.appendLine("[xibe] resolveWebviewView — mounting panel");
     this.view = view;
     view.webview.options = {
       enableScripts: true,
@@ -180,13 +203,19 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     // Tear down the pty when the view goes away; respawn on re-resolve.
     view.onDidDispose(() => this.killPty());
 
-    // Do NOT spawn here: the webview's JS hasn't loaded yet, so agentty's
+    // Do NOT spawn here: the webview's JS hasn't loaded yet, so xibe's
     // initial Full frame would be posted before anyone is listening and the
     // panel would stay blank. Wait for the webview to post `ready`.
   }
 
   private cfg() {
-    return vscode.workspace.getConfiguration("agentty");
+    return vscode.workspace.getConfiguration("xibe");
+  }
+
+  // Read a `xibe.*` setting, falling back to the legacy `agentty.*` key (from
+  // before the rename) when the new one isn't explicitly set anywhere.
+  private setting<T>(key: string, def: T): T {
+    return readSetting<T>(key, def);
   }
 
   private workspaceCwd(): string {
@@ -198,10 +227,11 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
 
   private startAgent(): void {
     this.killPty();
-    this.followAlong = this.cfg().get<boolean>("followAlong", true);
-    const configured = this.cfg().get<string>("binaryPath", "");
-    // Resolution order: explicit binaryPath → a binary we downloaded into
-    // global storage → `agentty` on PATH.
+    this.followAlong = this.setting<boolean>("followAlong", true);
+    const configured = this.setting<string>("binaryPath", "");
+    // Resolution order: explicit binaryPath (xibe.binaryPath, else legacy
+    // agentty.binaryPath) → a binary we downloaded into global storage →
+    // `xibe` on PATH → legacy `agentty` on PATH.
     let bin = configured;
     let resolved: string | null = null;
     if (bin) {
@@ -212,12 +242,19 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         bin = managed;
         resolved = managed;
       } else {
-        bin = "agentty";
-        resolved = resolveBinary("agentty");
+        bin = "xibe";
+        resolved = resolveBinary("xibe");
+        if (!resolved) {
+          const legacy = resolveBinary("agentty");
+          if (legacy) {
+            bin = "agentty";
+            resolved = legacy;
+          }
+        }
       }
     }
     if (!resolved) {
-      this.log.appendLine(`[agentty] binary not found: "${bin}"`);
+      this.log.appendLine(`[xibe] binary not found: "${bin}"`);
       this.postToWebview({
         type: "missing",
         bin,
@@ -229,9 +266,9 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     let ptyMod;
     try {
       ptyMod = loadPty();
-      this.log.appendLine("[agentty] node-pty loaded OK");
+      this.log.appendLine("[xibe] node-pty loaded OK");
     } catch (e) {
-      this.log.appendLine("[agentty] FATAL: node-pty load failed: " + String(e));
+      this.log.appendLine("[xibe] FATAL: node-pty load failed: " + String(e));
       this.postToWebview({
         type: "fatal",
         text:
@@ -244,16 +281,16 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      AGENTTY_HOST: "vscode",
+      XIBE_HOST: "vscode",
       TERM: "xterm-256color",
       // Ask maya to RESOLVE display width on the wire: wide glyphs get a U+0000
       // continuation so one codepoint == one grid column. The webview then
       // needs no wcwidth table — correct column layout by construction.
-      AGENTTY_GRID_WIDTH_RESOLVED: "1",
-      // Make sure agentty knows the workspace root even if launched elsewhere.
-      AGENTTY_WORKSPACE: this.workspaceCwd(),
+      XIBE_GRID_WIDTH_RESOLVED: "1",
+      // Make sure xibe knows the workspace root even if launched elsewhere.
+      XIBE_WORKSPACE: this.workspaceCwd(),
       // User-configured extra environment.
-      ...(this.cfg().get<Record<string, string>>("env", {}) ?? {}),
+      ...(this.setting<Record<string, string>>("env", {}) ?? {}),
     };
 
     // User-configured launch arguments. The correct form is a JSON array of
@@ -261,12 +298,12 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     // mis-enter it as ONE string ("--sandbox off -w /") or a single
     // comma-jammed element (["--sandbox, off, -w, /"]). normaliseArgs() coerces
     // all of these into a clean argv so a small settings mistake doesn't make
-    // agentty exit with a parse error (code 2).
-    const rawArgs = this.cfg().get<unknown>("args", []);
+    // xibe exit with a parse error (code 2).
+    const rawArgs = this.setting<unknown>("args", []);
     const args = normaliseArgs(rawArgs);
 
     this.log.appendLine(
-      `[agentty] spawning "${resolved}" args=${JSON.stringify(args)} ` +
+      `[xibe] spawning "${resolved}" args=${JSON.stringify(args)} ` +
         `cwd=${this.workspaceCwd()} HOST=vscode WIDTH_RESOLVED=1`
     );
     try {
@@ -281,15 +318,15 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         encoding: null,
       });
       this.log.appendLine(
-        `[agentty] pty spawned, pid=${this.pty.pid} ${this.lastSize.cols}x${this.lastSize.rows}`
+        `[xibe] pty spawned, pid=${this.pty.pid} ${this.lastSize.cols}x${this.lastSize.rows}`
       );
     } catch (e) {
-      this.log.appendLine("[agentty] FATAL: spawn failed: " + String(e));
+      this.log.appendLine("[xibe] FATAL: spawn failed: " + String(e));
       this.postToWebview({
         type: "fatal",
         text:
-          `Failed to launch agentty ("${bin}"). Set agentty.binaryPath in ` +
-          `settings, or ensure agentty is on PATH.\n` +
+          `Failed to launch xibe ("${bin}"). Set xibe.binaryPath in ` +
+          `settings, or ensure xibe is on PATH.\n` +
           String(e),
       });
       return;
@@ -319,7 +356,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       if (firstData) {
         firstData = false;
         this.log.appendLine(
-          `[agentty] first pty output: ${bytes.length} bytes (buffer=${Buffer.isBuffer(data)})`
+          `[xibe] first pty output: ${bytes.length} bytes (buffer=${Buffer.isBuffer(data)})`
         );
       }
       pending.push(bytes);
@@ -352,7 +389,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         clearTimeout(flushTimer);
         flush();
       }
-      this.log.appendLine(`[agentty] pty exited code=${exitCode}`);
+      this.log.appendLine(`[xibe] pty exited code=${exitCode}`);
       this.postToWebview({ type: "exit", code: exitCode });
       this.pty = undefined;
     });
@@ -364,18 +401,18 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         this.log.appendLine("[webview] " + String(msg.text));
         break;
       case "ready":
-        // Webview mounted and listening. Spawn agentty so its first frame lands
+        // Webview mounted and listening. Spawn xibe so its first frame lands
         // in a live listener. If the webview RELOADED while a pty is still
         // alive (retainContextWhenHidden re-show, devtools reload, theme
         // change), the new webview has a FRESH, EMPTY decoder that missed every
         // prior frame — ongoing diffs would render into nothing (the stuck /
         // blank panel). Restart the agent so the fresh decoder gets a full
         // repaint from the top.
-        this.log.appendLine("[agentty] webview ready — starting agent");
+        this.log.appendLine("[xibe] webview ready — starting agent");
         this.startAgent();
         break;
       case "input":
-        // Keystrokes (already encoded as the bytes agentty expects).
+        // Keystrokes (already encoded as the bytes xibe expects).
         if (this.pty && typeof msg.data === "string") {
           try {
             this.pty.write(Buffer.from(msg.data, "base64").toString("binary"));
@@ -386,7 +423,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         break;
       case "resize":
         // Ignore an obviously-unlaid-out size (a fraction of a real panel); the
-        // webview also guards this, but belt-and-suspenders so agentty never
+        // webview also guards this, but belt-and-suspenders so xibe never
         // spawns/relays out at a 1-row viewport.
         if (msg.cols >= 20 && msg.rows >= 8) {
           this.lastSize = { cols: msg.cols, rows: msg.rows };
@@ -416,7 +453,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         // sandboxes the webview's navigator.clipboard on some platforms). Read
         // the clipboard on the host and inject it as a bracketed paste so a
         // multi-line paste stays atomic instead of submitting the composer.
-        // If there's no text (an image, most likely), send raw ^V so agentty's
+        // If there's no text (an image, most likely), send raw ^V so xibe's
         // own image-paste path fires and reads the clipboard image via its
         // host tools.
         void vscode.env.clipboard.readText().then((text) => {
@@ -434,18 +471,18 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
         });
         break;
       case "restart":
-        this.log.appendLine("[agentty] restart requested from webview");
+        this.log.appendLine("[xibe] restart requested from webview");
         this.startAgent();
         break;
       case "openInstall":
         vscode.env.openExternal(
-          vscode.Uri.parse("https://github.com/1ay1/agentty#install")
+          vscode.Uri.parse("https://github.com/xibe-ai/xibe#install")
         );
         break;
       case "openSettings":
         vscode.commands.executeCommand(
           "workbench.action.openSettings",
-          "agentty.binaryPath"
+          "xibe.binaryPath"
         );
         break;
       case "locateBinary":
@@ -457,41 +494,46 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     }
   }
 
-  // Download the latest prebuilt agentty into global storage, then start it.
+  // Download the latest prebuilt xibe into global storage, then start it.
   public async downloadBinary(): Promise<void> {
     try {
       const { path: p, version } = await downloadLatest(this.ctx, this.log);
       vscode.window.showInformationMessage(
-        `agentty ${version} downloaded.`
+        `xibe ${version} downloaded.`
       );
       // A downloaded binary is used automatically when binaryPath is empty; if
       // the user had pointed binaryPath at a bad path, clear it so the fresh
       // download takes over.
-      const configured = this.cfg().get<string>("binaryPath", "");
+      const configured = this.setting<string>("binaryPath", "");
       if (configured && !resolveBinary(configured)) {
         await this.cfg().update(
           "binaryPath",
           "",
           vscode.ConfigurationTarget.Global
         );
+        if (vscode.workspace.getConfiguration("agentty").get<string>("binaryPath")) {
+          await vscode.workspace
+            .getConfiguration("agentty")
+            .update("binaryPath", undefined, vscode.ConfigurationTarget.Global);
+        }
       }
       void p;
       this.startAgent();
     } catch (e) {
-      this.log.appendLine("[agentty] download failed: " + String(e));
-      vscode.window.showErrorMessage("agentty download failed: " + String(e));
-      this.postToWebview({ type: "missing", bin: "agentty", configured: false });
+      this.log.appendLine("[xibe] download failed: " + String(e));
+      vscode.window.showErrorMessage("xibe download failed: " + String(e));
+      this.postToWebview({ type: "missing", bin: "xibe", configured: false });
     }
   }
 
-  // Let the user pick the agentty binary from disk; persist to binaryPath and
+  // Let the user pick the xibe binary from disk; persist to binaryPath and
   // start.
   private async locateBinary(): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
       canSelectFiles: true,
       canSelectMany: false,
-      openLabel: "Select agentty binary",
-      title: "Locate the agentty binary",
+      openLabel: "Select xibe binary",
+      title: "Locate the xibe binary",
     });
     if (!picked || picked.length === 0) return;
     const p = picked[0].fsPath;
@@ -500,7 +542,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
       p,
       vscode.ConfigurationTarget.Global
     );
-    this.log.appendLine(`[agentty] binaryPath set to ${p}`);
+    this.log.appendLine(`[xibe] binaryPath set to ${p}`);
     this.startAgent();
   }
 
@@ -539,7 +581,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     }
   }
 
-  // Briefly highlight the line agentty just touched so the follow-along is
+  // Briefly highlight the line xibe just touched so the follow-along is
   // visible — a soft background flash that fades after ~1.2s.
   private flashLine(editor: vscode.TextEditor, line: number): void {
     if (!this.flashDecoration) {
@@ -571,7 +613,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   }
 
   // Called when the extension deactivates (window close, disable, reload) so
-  // the agentty child never orphans — it lives and dies with the extension
+  // the xibe child never orphans — it lives and dies with the extension
   // host process, not as a standalone.
   public dispose(): void {
     this.killPty();
@@ -582,11 +624,11 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   }
 
   public async sendText(text: string): Promise<void> {
-    // Make sure the agentty panel is visible and the pty is alive, then type
+    // Make sure the xibe panel is visible and the pty is alive, then type
     // the text so the user sees it land in the composer.
-    await vscode.commands.executeCommand("agentty.panel.focus");
+    await vscode.commands.executeCommand("xibe.panel.focus");
     if (!this.pty) this.startAgent();
-    // Small delay if we just spawned, so agentty is ready to receive input.
+    // Small delay if we just spawned, so xibe is ready to receive input.
     if (this.pty) this.pty.write(text);
   }
 
@@ -602,7 +644,7 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.ctx.extensionUri, "media", "webview.css")
     );
-    const fontFamily = this.cfg().get<string>("fontFamily", "") || "";
+    const fontFamily = this.setting<string>("fontFamily", "") || "";
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -612,13 +654,13 @@ class AgenttyPanel implements vscode.WebviewViewProvider {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link href="${styleUri}" rel="stylesheet" />
   <style nonce="${nonce}">
-    :root { --agentty-font: ${
+    :root { --xibe-font: ${
       fontFamily ? JSON.stringify(fontFamily) : "var(--vscode-editor-font-family)"
     }; }
   </style>
 </head>
 <body>
-  <div id="agentty-grid" tabindex="0"></div>
+  <div id="xibe-grid" tabindex="0"></div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
@@ -635,12 +677,12 @@ function getNonce(): string {
 }
 
 export function activate(ctx: vscode.ExtensionContext): void {
-  const panel = new AgenttyPanel(ctx);
-  // Bind the agentty child's lifecycle to the extension: on deactivate VS Code
+  const panel = new XibePanel(ctx);
+  // Bind the xibe child's lifecycle to the extension: on deactivate VS Code
   // disposes this, which kills the pty. No standalone / orphaned process.
   ctx.subscriptions.push({ dispose: () => panel.dispose() });
   ctx.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(AgenttyPanel.viewId, panel, {
+    vscode.window.registerWebviewViewProvider(XibePanel.viewId, panel, {
       webviewOptions: { retainContextWhenHidden: true },
     })
   );
@@ -650,6 +692,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
   ctx.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (
+        e.affectsConfiguration("xibe.args") ||
+        e.affectsConfiguration("xibe.env") ||
+        e.affectsConfiguration("xibe.binaryPath") ||
         e.affectsConfiguration("agentty.args") ||
         e.affectsConfiguration("agentty.env") ||
         e.affectsConfiguration("agentty.binaryPath")
@@ -659,18 +704,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
     })
   );
 
-  // Status-bar item: click to focus the agentty panel.
+  // Status-bar item: click to focus the xibe panel.
   const status = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
     100
   );
-  status.text = "$(sparkle) agentty";
-  status.tooltip = "Focus the agentty panel";
-  status.command = "agentty.focus";
+  status.text = "$(sparkle) xibe";
+  status.tooltip = "Focus the xibe panel";
+  status.command = "xibe.focus";
   status.show();
   ctx.subscriptions.push(status);
 
-  // Dock agentty on the RIGHT (secondary side bar) BY DEFAULT. VS Code doesn't
+  // Dock xibe on the RIGHT (secondary side bar) BY DEFAULT. VS Code doesn't
   // let an extension declare a container in the auxiliary bar directly, but it
   // persists view locations in the `workbench.views.customizations` setting.
   // We seed OUR container's location there once (merging, never clobbering the
@@ -681,43 +726,43 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   const revealPanel = async () => {
     try {
-      await vscode.commands.executeCommand("agentty.panel.focus");
+      await vscode.commands.executeCommand("xibe.panel.focus");
     } catch {
       /* ignore */
     }
   };
   setTimeout(revealPanel, 400);
 
-  // Relative path of a URI within the workspace, for @-references agentty
+  // Relative path of a URI within the workspace, for @-references xibe
   // understands.
   const rel = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, false);
 
   ctx.subscriptions.push(
-    vscode.commands.registerCommand("agentty.focus", () => {
-      vscode.commands.executeCommand("agentty.panel.focus");
+    vscode.commands.registerCommand("xibe.focus", () => {
+      vscode.commands.executeCommand("xibe.panel.focus");
     }),
-    vscode.commands.registerCommand("agentty.restart", () => panel.restart()),
-    vscode.commands.registerCommand("agentty.moveToRight", async () => {
+    vscode.commands.registerCommand("xibe.restart", () => panel.restart()),
+    vscode.commands.registerCommand("xibe.moveToRight", async () => {
       try {
-        await vscode.commands.executeCommand("agentty.panel.focus");
+        await vscode.commands.executeCommand("xibe.panel.focus");
         await vscode.commands.executeCommand(
           "workbench.action.moveFocusedView"
         );
       } catch {
         vscode.window.showInformationMessage(
-          "Drag the agentty icon to the right side bar to dock it there."
+          "Drag the xibe icon to the right side bar to dock it there."
         );
       }
     }),
-    vscode.commands.registerCommand("agentty.download", () =>
+    vscode.commands.registerCommand("xibe.download", () =>
       panel.downloadBinary()
     ),
 
     // Send the current selection with a file:line reference.
-    vscode.commands.registerCommand("agentty.sendSelection", () => {
+    vscode.commands.registerCommand("xibe.sendSelection", () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed || ed.selection.isEmpty) {
-        vscode.window.showInformationMessage("agentty: no selection to send.");
+        vscode.window.showInformationMessage("xibe: no selection to send.");
         return;
       }
       const sel = ed.document.getText(ed.selection);
@@ -729,11 +774,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
       panel.sendText(`Look at @${loc}\n\`\`\`${lang}\n${sel}\n\`\`\`\n`);
     }),
 
-    // Add the active file as an @-reference (no body — agentty reads it).
-    vscode.commands.registerCommand("agentty.addActiveFile", () => {
+    // Add the active file as an @-reference (no body — xibe reads it).
+    vscode.commands.registerCommand("xibe.addActiveFile", () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed) {
-        vscode.window.showInformationMessage("agentty: no active file.");
+        vscode.window.showInformationMessage("xibe: no active file.");
         return;
       }
       panel.sendText(`@${rel(ed.document.uri)} `);
@@ -741,7 +786,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
     // Add a file picked from the explorer/command context.
     vscode.commands.registerCommand(
-      "agentty.addFile",
+      "xibe.addFile",
       (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
         const targets = uris && uris.length ? uris : uri ? [uri] : [];
         if (targets.length === 0) return;
@@ -750,15 +795,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
       }
     ),
 
-    // Ask agentty to explain / fix the selection (quick actions).
-    vscode.commands.registerCommand("agentty.explainSelection", () => {
+    // Ask xibe to explain / fix the selection (quick actions).
+    vscode.commands.registerCommand("xibe.explainSelection", () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed || ed.selection.isEmpty) return;
       const path = rel(ed.document.uri);
       const startLine = ed.selection.start.line + 1;
       panel.sendText(`Explain @${path}:${startLine} — what does this do?\n`);
     }),
-    vscode.commands.registerCommand("agentty.fixSelection", () => {
+    vscode.commands.registerCommand("xibe.fixSelection", () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed || ed.selection.isEmpty) return;
       const path = rel(ed.document.uri);
@@ -768,7 +813,29 @@ export function activate(ctx: vscode.ExtensionContext): void {
       panel.sendText(`Fix @${loc}\n`);
     })
   );
+
+  // Legacy pre-rename command IDs (agentty.*) kept as hidden aliases so users'
+  // existing keybindings keep working. Hidden from the palette in package.json.
+  for (const id of LEGACY_COMMANDS) {
+    ctx.subscriptions.push(
+      vscode.commands.registerCommand(`agentty.${id}`, (...args: unknown[]) =>
+        vscode.commands.executeCommand(`xibe.${id}`, ...args)
+      )
+    );
+  }
 }
+
+const LEGACY_COMMANDS = [
+  "focus",
+  "restart",
+  "moveToRight",
+  "download",
+  "sendSelection",
+  "addActiveFile",
+  "addFile",
+  "explainSelection",
+  "fixSelection",
+] as const;
 
 export function deactivate(): void {
   /* pty is torn down via view.onDidDispose */

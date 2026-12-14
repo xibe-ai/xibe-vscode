@@ -1,17 +1,17 @@
-// download.ts — fetch the latest prebuilt agentty binary from GitHub releases
+// download.ts — fetch the latest prebuilt xibe binary from GitHub releases
 // into the extension's global storage, so a user never has to install manually.
 //
-// Asset naming (verified against 1ay1/agentty releases):
-//   agentty-linux-x86_64 · agentty-linux-aarch64 · agentty-linux-i686
-//   agentty-macos-arm64  · agentty-macos-x86_64
-//   agentty-windows-x86_64.exe
+// Asset naming (verified against xibe-ai/xibe releases):
+//   xibe-linux-x86_64 · xibe-linux-aarch64 · xibe-linux-i686
+//   xibe-macos-arm64  · xibe-macos-x86_64
+//   xibe-windows-x86_64.exe
 
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
 import * as https from "https";
 
-const REPO = "1ay1/agentty";
+const REPO = "xibe-ai/xibe";
 
 export interface DownloadResult {
   path: string;
@@ -23,18 +23,18 @@ export function assetForPlatform(): string | null {
   const plat = process.platform;
   const arch = process.arch; // 'x64' | 'arm64' | 'ia32' | …
   if (plat === "linux") {
-    if (arch === "x64") return "agentty-linux-x86_64";
-    if (arch === "arm64") return "agentty-linux-aarch64";
-    if (arch === "ia32") return "agentty-linux-i686";
+    if (arch === "x64") return "xibe-linux-x86_64";
+    if (arch === "arm64") return "xibe-linux-aarch64";
+    if (arch === "ia32") return "xibe-linux-i686";
     return null;
   }
   if (plat === "darwin") {
-    if (arch === "arm64") return "agentty-macos-arm64";
-    if (arch === "x64") return "agentty-macos-x86_64";
+    if (arch === "arm64") return "xibe-macos-arm64";
+    if (arch === "x64") return "xibe-macos-x86_64";
     return null;
   }
   if (plat === "win32") {
-    if (arch === "x64") return "agentty-windows-x86_64.exe";
+    if (arch === "x64") return "xibe-windows-x86_64.exe";
     return null;
   }
   return null;
@@ -48,7 +48,7 @@ function getJson(url: string): Promise<string> {
       url,
       {
         headers: {
-          "User-Agent": "agentty-vscode",
+          "User-Agent": "xibe-vscode",
           Accept: "application/vnd.github+json",
         },
       },
@@ -89,7 +89,7 @@ function downloadTo(
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
-      { headers: { "User-Agent": "agentty-vscode", Accept: "application/octet-stream" } },
+      { headers: { "User-Agent": "xibe-vscode", Accept: "application/octet-stream" } },
       (res) => {
         if (
           res.statusCode &&
@@ -127,7 +127,7 @@ function downloadTo(
 }
 
 /**
- * Download the latest agentty prebuilt for this platform into the extension's
+ * Download the latest xibe prebuilt for this platform into the extension's
  * global storage. Returns the executable path. Shows a VS Code progress
  * notification. Throws on unsupported platform / network / API errors.
  */
@@ -138,13 +138,13 @@ export async function downloadLatest(
   const asset = assetForPlatform();
   if (!asset) {
     throw new Error(
-      `No prebuilt agentty for ${process.platform}/${process.arch}. ` +
-        `Install from source or set agentty.binaryPath.`
+      `No prebuilt xibe for ${process.platform}/${process.arch}. ` +
+        `Install from source or set xibe.binaryPath.`
     );
   }
 
   // Resolve the asset's download URL via the releases API.
-  log.appendLine(`[agentty] querying latest release for asset ${asset}`);
+  log.appendLine(`[xibe] querying latest release for asset ${asset}`);
   const body = await getJson(
     `https://api.github.com/repos/${REPO}/releases/latest`
   );
@@ -163,13 +163,13 @@ export async function downloadLatest(
   const dir = ctx.globalStorageUri.fsPath;
   await fs.promises.mkdir(dir, { recursive: true });
   const isWin = process.platform === "win32";
-  const dest = path.join(dir, isWin ? "agentty.exe" : "agentty");
+  const dest = path.join(dir, isWin ? "xibe.exe" : "xibe");
   const tmp = dest + ".download";
 
   await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: `Downloading agentty ${release.tag_name}`,
+      title: `Downloading xibe ${release.tag_name}`,
       cancellable: false,
     },
     async (progress) => {
@@ -192,7 +192,7 @@ export async function downloadLatest(
   // Move into place + mark executable (POSIX). Atomic rename over any old copy.
   await fs.promises.rename(tmp, dest);
   if (!isWin) await fs.promises.chmod(dest, 0o755);
-  log.appendLine(`[agentty] downloaded ${release.tag_name} → ${dest}`);
+  log.appendLine(`[xibe] downloaded ${release.tag_name} → ${dest}`);
 
   return { path: dest, version: release.tag_name };
 }
@@ -202,7 +202,7 @@ export function managedBinaryPath(ctx: vscode.ExtensionContext): string | null {
   const isWin = process.platform === "win32";
   const p = path.join(
     ctx.globalStorageUri.fsPath,
-    isWin ? "agentty.exe" : "agentty"
+    isWin ? "xibe.exe" : "xibe"
   );
   try {
     return fs.statSync(p).isFile() ? p : null;

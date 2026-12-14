@@ -1,7 +1,7 @@
-// grid.ts — decoder for agentty/maya's BINARY GRID protocol (v2).
+// grid.ts — decoder for xibe/maya's BINARY GRID protocol (v2).
 //
 // A complete, byte-exact TypeScript port of maya::render::grid_emit
-// (maya/src/render/grid_emit.cpp). When agentty runs with AGENTTY_HOST=vscode
+// (maya/src/render/grid_emit.cpp). When xibe runs with XIBE_HOST=vscode
 // it emits this protocol instead of ANSI, so we paint cells natively.
 //
 // ─── Wire framing ───────────────────────────────────────────────────────────
@@ -13,7 +13,7 @@
 //       0x1b 0x5f 'G'                                   0x1b 0x5c
 //
 //   A private OSC 5379 (file-open hint for follow-along) also rides the stream:
-//       ESC ] 5379 ; agentty ; <json>  ST      (ST = ESC \ or BEL)
+//       ESC ] 5379 ; xibe ; <json>  ST      (ST = ESC \ or BEL)
 //
 // ─── Frame payload ──────────────────────────────────────────────────────────
 //   Header (10 bytes):
@@ -217,7 +217,7 @@ export class GridDecoder {
           return ops;
         }
         const raw = this.td.decode(buf.subarray(i + OSC5379.length, end.body));
-        // raw = "agentty;<json>" — strip the "agentty;" prefix.
+        // raw = "xibe;<json>" — strip the "xibe;" prefix.
         const semi = raw.indexOf(";");
         ops.push({ op: "osc", json: semi >= 0 ? raw.slice(semi + 1) : raw });
         i = end.next;

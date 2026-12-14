@@ -1,4 +1,4 @@
-/* webview.css — the native agentty grid, styled to match the VS Code theme. */
+/* webview.css — the native xibe grid, styled to match the VS Code theme. */
 
 html,
 body {
@@ -10,17 +10,17 @@ body {
   overflow: hidden;
 }
 
-#agentty-grid {
+#xibe-grid {
   height: 100vh;
   width: 100vw;
   overflow-y: auto;
   /* When the panel is narrower than the min column count, scroll horizontally
-     rather than wrap/clip agentty's logo + UI. */
+     rather than wrap/clip xibe's logo + UI. */
   overflow-x: auto;
   outline: none;
   padding: 4px 6px;
   box-sizing: border-box;
-  font-family: var(--agentty-font);
+  font-family: var(--xibe-font);
   font-size: var(--vscode-editor-font-size, 13px);
   line-height: 1.2;
   /* Cells are laid out row-by-row; whitespace is significant. */
@@ -29,7 +29,7 @@ body {
   /* Allow selecting rendered text so the user can copy from the grid. */
   user-select: text;
   -webkit-user-select: text;
-  /* Terminal/buffer model: agentty emits the WHOLE conversation as one tall
+  /* Terminal/buffer model: xibe emits the WHOLE conversation as one tall
      growing grid (not a fixed viewport), so we render it as a plain scrollable
      document, top-aligned, and keep the view stuck to the bottom (the
      composer) as it grows — see scrollToBottom. No flex / margin-top tricks:
@@ -37,7 +37,7 @@ body {
   display: block;
 }
 
-.agentty-content {
+.xibe-content {
   display: block;
   /* Size to content so horizontal overflow triggers a scrollbar instead of
      clipping when the panel is narrower than the grid's column count. */
@@ -45,12 +45,12 @@ body {
   min-width: 100%;
 }
 
-.agentty-history,
-.agentty-live {
+.xibe-history,
+.xibe-live {
   display: block;
 }
 
-.agentty-line {
+.xibe-line {
   display: block;
   min-height: 1.2em;
   white-space: pre;
@@ -59,11 +59,11 @@ body {
 
 /* Trailing blank lines below the last content row: collapse so the scrollable
    height ends at real content and scroll-to-bottom lands on the composer. */
-.agentty-line.agentty-hidden {
+.xibe-line.xibe-hidden {
   display: none;
 }
 
-.agentty-frozen {
+.xibe-frozen {
   /* Committed scrollback — visually identical, never repainted. On a long
      thread the history grows to thousands of lines; without this every paint's
      scrollHeight read (scrollToBottomNow) and the browser's layout pass would
@@ -81,7 +81,7 @@ body {
 /* Block cursor: a caret drawn at --cursor-col on the active line. Solid and
    blinking when the panel is focused, hollow/static when not — the terminal
    convention. */
-.agentty-line.agentty-hascursor::after {
+.xibe-line.xibe-hascursor::after {
   content: "";
   position: absolute;
   top: 0;
@@ -94,13 +94,13 @@ body {
   pointer-events: none;
 }
 
-#agentty-grid.agentty-focused .agentty-line.agentty-hascursor::after {
+#xibe-grid.xibe-focused .xibe-line.xibe-hascursor::after {
   background: var(--vscode-terminalCursor-foreground, var(--vscode-editorCursor-foreground));
   opacity: 0.75;
-  animation: agentty-blink 1.06s steps(1) infinite;
+  animation: xibe-blink 1.06s steps(1) infinite;
 }
 
-@keyframes agentty-blink {
+@keyframes xibe-blink {
   0%,
   50% {
     opacity: 0.75;
@@ -111,7 +111,7 @@ body {
   }
 }
 
-.agentty-cell {
+.xibe-cell {
   display: inline-block;
   white-space: pre;
   font-family: inherit;
@@ -128,7 +128,7 @@ body {
 
 /* A wide glyph occupies exactly two columns regardless of its natural glyph
    width in the browser font — pin it so emoji/CJK/symbols can't drift the row. */
-.agentty-cell.agentty-wide {
+.xibe-cell.xibe-wide {
   display: inline-block;
   width: 2ch;
   overflow-x: clip;
@@ -138,28 +138,28 @@ body {
 }
 
 /* Bell: a brief accent flash of the panel edge. */
-#agentty-grid.agentty-bell {
+#xibe-grid.xibe-bell {
   box-shadow: inset 0 0 0 2px var(--vscode-focusBorder);
 }
 
-.agentty-fatal {
+.xibe-fatal {
   color: var(--vscode-errorForeground);
-  font-family: var(--agentty-font);
+  font-family: var(--xibe-font);
   white-space: pre-wrap;
   padding: 8px;
 }
 
-.agentty-exit {
+.xibe-exit {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
   margin: 8px 0;
   color: var(--vscode-descriptionForeground);
-  font-family: var(--agentty-font);
+  font-family: var(--xibe-font);
 }
 
-.agentty-restart-btn {
+.xibe-restart-btn {
   font-family: inherit;
   font-size: inherit;
   color: var(--vscode-button-foreground);
@@ -169,42 +169,42 @@ body {
   border-radius: 3px;
   cursor: pointer;
 }
-.agentty-restart-btn:hover {
+.xibe-restart-btn:hover {
   background: var(--vscode-button-hoverBackground);
 }
 
-.agentty-btn-secondary {
+.xibe-btn-secondary {
   color: var(--vscode-button-secondaryForeground);
   background: var(--vscode-button-secondaryBackground);
 }
-.agentty-btn-secondary:hover {
+.xibe-btn-secondary:hover {
   background: var(--vscode-button-secondaryHoverBackground);
 }
 
-.agentty-setup {
+.xibe-setup {
   padding: 20px 16px;
   max-width: 480px;
   font-family: var(--vscode-font-family);
 }
-.agentty-setup-title {
+.xibe-setup-title {
   font-size: 1.2em;
   font-weight: 600;
   color: var(--vscode-foreground);
   margin-bottom: 8px;
 }
-.agentty-setup-body {
+.xibe-setup-body {
   color: var(--vscode-descriptionForeground);
   line-height: 1.5;
   margin-bottom: 14px;
 }
-.agentty-setup-actions {
+.xibe-setup-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
 }
-.agentty-setup-hint {
-  font-family: var(--agentty-font);
+.xibe-setup-hint {
+  font-family: var(--xibe-font);
   font-size: 0.9em;
   color: var(--vscode-descriptionForeground);
   background: var(--vscode-textCodeBlock-background);
@@ -215,12 +215,12 @@ body {
 }
 
 /* Thin, theme-matched scrollbar. */
-#agentty-grid::-webkit-scrollbar {
+#xibe-grid::-webkit-scrollbar {
   width: 10px;
 }
-#agentty-grid::-webkit-scrollbar-thumb {
+#xibe-grid::-webkit-scrollbar-thumb {
   background: var(--vscode-scrollbarSlider-background);
 }
-#agentty-grid::-webkit-scrollbar-thumb:hover {
+#xibe-grid::-webkit-scrollbar-thumb:hover {
   background: var(--vscode-scrollbarSlider-hoverBackground);
 }

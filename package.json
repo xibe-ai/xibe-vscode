@@ -1,13 +1,13 @@
 {
-  "name": "agentty-vscode",
-  "displayName": "agentty",
-  "description": "Native agentty coding agent, rendered as its own grid UI inside VS Code (not a terminal, not ACP).",
-  "version": "0.1.0",
+  "name": "xibe-vscode",
+  "displayName": "xibe",
+  "description": "Native xibe coding agent (formerly agentty), rendered as its own grid UI inside VS Code (not a terminal, not ACP).",
+  "version": "0.2.0",
   "publisher": "1ay1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/1ay1/agentty-vscode"
+    "url": "https://github.com/xibe-ai/xibe-vscode"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -16,138 +16,259 @@
     "AI",
     "Other"
   ],
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "agentty",
-          "title": "agentty",
+          "id": "xibe",
+          "title": "xibe",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "agentty": [
+      "xibe": [
         {
           "type": "webview",
-          "id": "agentty.panel",
-          "name": "agentty"
+          "id": "xibe.panel",
+          "name": "xibe"
         }
       ]
     },
     "commands": [
       {
+        "command": "xibe.focus",
+        "title": "xibe: Focus Panel"
+      },
+      {
+        "command": "xibe.restart",
+        "title": "xibe: Restart Agent"
+      },
+      {
+        "command": "xibe.moveToRight",
+        "title": "xibe: Move Panel to Right Side Bar"
+      },
+      {
+        "command": "xibe.download",
+        "title": "xibe: Download Latest Binary"
+      },
+      {
+        "command": "xibe.sendSelection",
+        "title": "xibe: Send Selection to Agent"
+      },
+      {
+        "command": "xibe.addActiveFile",
+        "title": "xibe: Add Active File as Reference"
+      },
+      {
+        "command": "xibe.addFile",
+        "title": "xibe: Add File(s) as Reference"
+      },
+      {
+        "command": "xibe.explainSelection",
+        "title": "xibe: Explain Selection"
+      },
+      {
+        "command": "xibe.fixSelection",
+        "title": "xibe: Fix Selection"
+      },
+      {
         "command": "agentty.focus",
-        "title": "agentty: Focus Panel"
+        "title": "agentty (deprecated): Focus Panel"
       },
       {
         "command": "agentty.restart",
-        "title": "agentty: Restart Agent"
+        "title": "agentty (deprecated): Restart Agent"
       },
       {
         "command": "agentty.moveToRight",
-        "title": "agentty: Move Panel to Right Side Bar"
+        "title": "agentty (deprecated): Move Panel to Right Side Bar"
       },
       {
         "command": "agentty.download",
-        "title": "agentty: Download Latest Binary"
+        "title": "agentty (deprecated): Download Latest Binary"
       },
       {
         "command": "agentty.sendSelection",
-        "title": "agentty: Send Selection to Agent"
+        "title": "agentty (deprecated): Send Selection to Agent"
       },
       {
         "command": "agentty.addActiveFile",
-        "title": "agentty: Add Active File as Reference"
+        "title": "agentty (deprecated): Add Active File as Reference"
       },
       {
         "command": "agentty.addFile",
-        "title": "agentty: Add File(s) as Reference"
+        "title": "agentty (deprecated): Add File(s) as Reference"
       },
       {
         "command": "agentty.explainSelection",
-        "title": "agentty: Explain Selection"
+        "title": "agentty (deprecated): Explain Selection"
       },
       {
         "command": "agentty.fixSelection",
-        "title": "agentty: Fix Selection"
+        "title": "agentty (deprecated): Fix Selection"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "command": "agentty.sendSelection",
+          "command": "xibe.sendSelection",
           "when": "editorHasSelection",
-          "group": "agentty@1"
+          "group": "xibe@1"
         },
         {
-          "command": "agentty.explainSelection",
+          "command": "xibe.explainSelection",
           "when": "editorHasSelection",
-          "group": "agentty@2"
+          "group": "xibe@2"
         },
         {
-          "command": "agentty.fixSelection",
+          "command": "xibe.fixSelection",
           "when": "editorHasSelection",
-          "group": "agentty@3"
+          "group": "xibe@3"
         }
       ],
       "editor/title/context": [
         {
-          "command": "agentty.addActiveFile",
-          "group": "agentty"
+          "command": "xibe.addActiveFile",
+          "group": "xibe"
         }
       ],
       "explorer/context": [
         {
+          "command": "xibe.addFile",
+          "group": "xibe"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "agentty.focus",
+          "when": "false"
+        },
+        {
+          "command": "agentty.restart",
+          "when": "false"
+        },
+        {
+          "command": "agentty.moveToRight",
+          "when": "false"
+        },
+        {
+          "command": "agentty.download",
+          "when": "false"
+        },
+        {
+          "command": "agentty.sendSelection",
+          "when": "false"
+        },
+        {
+          "command": "agentty.addActiveFile",
+          "when": "false"
+        },
+        {
           "command": "agentty.addFile",
-          "group": "agentty"
+          "when": "false"
+        },
+        {
+          "command": "agentty.explainSelection",
+          "when": "false"
+        },
+        {
+          "command": "agentty.fixSelection",
+          "when": "false"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "agentty.focus",
+        "command": "xibe.focus",
         "key": "ctrl+shift+a",
         "mac": "cmd+shift+a"
       },
       {
-        "command": "agentty.sendSelection",
+        "command": "xibe.sendSelection",
         "key": "ctrl+shift+l",
         "mac": "cmd+shift+l",
         "when": "editorHasSelection"
       }
     ],
     "configuration": {
-      "title": "agentty",
+      "title": "xibe",
       "properties": {
-        "agentty.binaryPath": {
+        "xibe.binaryPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the agentty binary. Empty = `agentty` on PATH."
+          "description": "Path to the xibe binary. Empty = a downloaded copy, else `xibe` on PATH (falling back to `agentty`). Falls back to the legacy `agentty.binaryPath` if unset."
         },
-        "agentty.args": {
+        "xibe.args": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
-          "markdownDescription": "Extra command-line arguments passed to agentty on launch, e.g. `[\"--sandbox\", \"off\", \"-w\", \"/\"]`. Each flag and its value are separate array entries."
+          "markdownDescription": "Extra command-line arguments passed to xibe on launch, e.g. `[\"--sandbox\", \"off\", \"-w\", \"/\"]`. Each flag and its value are separate array entries."
         },
-        "agentty.env": {
+        "xibe.env": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "default": {},
-          "markdownDescription": "Extra environment variables for the agentty process, e.g. `{ \"ANTHROPIC_API_KEY\": \"...\" }`. Merged over the inherited environment."
+          "markdownDescription": "Extra environment variables for the xibe process, e.g. `{ \"ANTHROPIC_API_KEY\": \"...\" }`. Merged over the inherited environment."
         },
-        "agentty.followAlong": {
+        "xibe.followAlong": {
           "type": "boolean",
           "default": true,
           "description": "Open files the agent touches (its OSC 5379 hint) in the editor as it works."
         },
+        "xibe.fontFamily": {
+          "type": "string",
+          "default": "",
+          "description": "Font family for the xibe grid. Empty = inherit VS Code's editor font."
+        },
+        "agentty.binaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: use `xibe.binaryPath` instead. Still read when `xibe.binaryPath` is unset.",
+          "deprecationMessage": "Deprecated: use `xibe.binaryPath` instead (agentty was renamed to xibe).",
+          "markdownDeprecationMessage": "Deprecated: use `#xibe.binaryPath#` instead (agentty was renamed to xibe)."
+        },
+        "agentty.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Deprecated: use `xibe.args` instead. Still read when `xibe.args` is unset.",
+          "deprecationMessage": "Deprecated: use `xibe.args` instead (agentty was renamed to xibe).",
+          "markdownDeprecationMessage": "Deprecated: use `#xibe.args#` instead (agentty was renamed to xibe)."
+        },
+        "agentty.env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Deprecated: use `xibe.env` instead. Still read when `xibe.env` is unset.",
+          "deprecationMessage": "Deprecated: use `xibe.env` instead (agentty was renamed to xibe).",
+          "markdownDeprecationMessage": "Deprecated: use `#xibe.env#` instead (agentty was renamed to xibe)."
+        },
+        "agentty.followAlong": {
+          "type": "boolean",
+          "default": true,
+          "description": "Deprecated: use `xibe.followAlong` instead. Still read when `xibe.followAlong` is unset.",
+          "deprecationMessage": "Deprecated: use `xibe.followAlong` instead (agentty was renamed to xibe).",
+          "markdownDeprecationMessage": "Deprecated: use `#xibe.followAlong#` instead (agentty was renamed to xibe)."
+        },
         "agentty.fontFamily": {
           "type": "string",
           "default": "",
-          "description": "Font family for the agentty grid. Empty = inherit VS Code's editor font."
+          "description": "Deprecated: use `xibe.fontFamily` instead. Still read when `xibe.fontFamily` is unset.",
+          "deprecationMessage": "Deprecated: use `xibe.fontFamily` instead (agentty was renamed to xibe).",
+          "markdownDeprecationMessage": "Deprecated: use `#xibe.fontFamily#` instead (agentty was renamed to xibe)."
         }
       }
     }
@@ -171,5 +292,16 @@
   "allowScripts": {
     "@homebridge/node-pty-prebuilt-multiarch@0.12.0": true,
     "esbuild@0.23.1": true
-  }
+  },
+  "homepage": "https://xibe.ai",
+  "bugs": {
+    "url": "https://github.com/xibe-ai/xibe-vscode/issues"
+  },
+  "keywords": [
+    "xibe",
+    "agentty",
+    "ai",
+    "agent",
+    "coding agent"
+  ]
 }

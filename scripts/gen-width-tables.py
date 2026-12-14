@@ -7,7 +7,7 @@
 # Usage:
 #   python3 scripts/gen-width-tables.py [path/to/maya]
 #
-# Defaults to ../agentty/maya relative to this repo, falling back to the sibling
+# Defaults to ../xibe/maya relative to this repo, falling back to the sibling
 # checkout most commonly present on dev machines.
 
 import re
@@ -34,7 +34,7 @@ def main():
         candidates.append(sys.argv[1])
     here = os.path.dirname(os.path.abspath(__file__))
     candidates += [
-        os.path.join(here, "..", "..", "agentty", "maya"),
+        os.path.join(here, "..", "..", "xibe", "maya"),
         os.path.join(here, "..", "..", "maya"),
     ]
     hdr = None

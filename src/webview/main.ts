@@ -1,7 +1,7 @@
 // webview/main.ts — the native grid renderer (browser context inside VS Code).
 //
 // Receives raw pty bytes from the extension host, decodes them with GridDecoder,
-// and paints agentty's cell grid into a DOM surface styled with VS Code theme
+// and paints xibe's cell grid into a DOM surface styled with VS Code theme
 // variables — no terminal emulator, no ANSI.
 //
 // ─── Rendering model (this is what makes it correct) ─────────────────────────
@@ -19,7 +19,7 @@
 //     `full` clears the live region first; `diff` patches only the given rows.
 //   • Commit(n) freezes the top n live rows into frozen history and shrinks the
 //     live region's logical top by n — O(1), no repaint of history. This is how
-//     agentty grows durable scrollback (messages, tool cards) above the
+//     xibe grows durable scrollback (messages, tool cards) above the
 //     composer. Mishandling commit is what left the top of the panel blank.
 //
 // We model this with two DOM containers: `history` (append-only committed lines)
@@ -123,11 +123,11 @@ class Renderer {
   constructor(root: HTMLElement) {
     this.root = root;
     this.content = document.createElement("div");
-    this.content.className = "agentty-content";
+    this.content.className = "xibe-content";
     this.history = document.createElement("div");
-    this.history.className = "agentty-history";
+    this.history.className = "xibe-history";
     this.live = document.createElement("div");
-    this.live.className = "agentty-live";
+    this.live.className = "xibe-live";
     this.content.append(this.history, this.live);
     root.append(this.content);
     this.measureCell();
@@ -215,11 +215,11 @@ class Renderer {
   // Draw a block cursor as a class on the target line's cell. Cheap and
   // good enough; a full inline caret can come later.
   private renderCursor(): void {
-    for (const el of this.lineEls) el.classList.remove("agentty-hascursor");
+    for (const el of this.lineEls) el.classList.remove("xibe-hascursor");
     if (!this.cursor.visible) return;
     const el = this.lineEls[this.cursor.row];
     if (!el) return;
-    el.classList.add("agentty-hascursor");
+    el.classList.add("xibe-hascursor");
     el.style.setProperty("--cursor-col", String(this.cursor.col));
   }
 
@@ -227,11 +227,11 @@ class Renderer {
     switch (op.op) {
       case "resize":
         // Resize the live region IN PLACE: keep existing rows, add blank rows
-        // on grow / drop bottom rows on shrink. NEVER reallocate — agentty
+        // on grow / drop bottom rows on shrink. NEVER reallocate — xibe
         // does not re-state surviving content after a resize (there are no
         // commit/full frames), so wiping here is exactly what made the user's
         // message disappear when the reply arrived. This mirrors the Emacs
-        // agentty-grid--resize model.
+        // xibe-grid--resize model.
         this.resizeLive(op.cols, op.rows);
         break;
       case "clear":
@@ -259,8 +259,8 @@ class Renderer {
         this.cursor = op.cursor;
         break;
       case "bell":
-        this.root.classList.add("agentty-bell");
-        setTimeout(() => this.root.classList.remove("agentty-bell"), 120);
+        this.root.classList.add("xibe-bell");
+        setTimeout(() => this.root.classList.remove("xibe-bell"), 120);
         break;
       case "osc":
         vscode.postMessage({ type: "follow", json: op.json });
@@ -269,10 +269,10 @@ class Renderer {
   }
 
   // ── live-region model ───────────────────────────────────────────────────────
-  // The live region is EXACTLY `rows` lines (Emacs agentty-grid model). One
+  // The live region is EXACTLY `rows` lines (Emacs xibe-grid model). One
   // <div> per row, 1:1, painted in place. Nothing is ever reallocated on
   // resize — we only add/remove rows at the BOTTOM, preserving all surviving
-  // content, because agentty does not re-state survivors after a resize.
+  // content, because xibe does not re-state survivors after a resize.
   private allocLive(): void {
     this.grid = [];
     this.live.textContent = "";
@@ -337,7 +337,7 @@ class Renderer {
     while (this.grid.length < target) {
       this.grid.push(Array.from({ length: this.cols }, () => ({ ...BLANK })));
       const el = document.createElement("div");
-      el.className = "agentty-line";
+      el.className = "xibe-line";
       this.live.appendChild(el);
       this.lineEls.push(el);
       // New blank row — no content yet, no need to render until a diff paints.
@@ -359,7 +359,7 @@ class Renderer {
     // scrolls to the bottom of a giant blank scrollback.
     if (this.hiddenFrom >= 0) {
       for (let r = this.hiddenFrom; r < this.lineEls.length; r++)
-        this.lineEls[r]?.classList.remove("agentty-hidden");
+        this.lineEls[r]?.classList.remove("xibe-hidden");
       this.hiddenFrom = -1;
     }
     for (let r = 0; r < this.rows; r++) this.markDirty(r);
@@ -424,7 +424,7 @@ class Renderer {
   // interior blank lines are left alone (they're meaningful spacing).
   //
   // SELF-CORRECTING: rather than trust `hiddenFrom` as the sole record of which
-  // rows carry `.agentty-hidden`, we reconcile against each element's ACTUAL
+  // rows carry `.xibe-hidden`, we reconcile against each element's ACTUAL
   // class. Resize churn (a thread switch fires Resize-down → Diff-up, shrinking
   // then regrowing the live region) re-indexes / recreates line divs and can
   // leave rows painted with new content but still display:none from the old
@@ -447,9 +447,9 @@ class Renderer {
       const el = this.lineEls[r];
       if (!el) continue;
       const shouldHide = r >= newFrom;
-      const isHidden = el.classList.contains("agentty-hidden");
-      if (shouldHide && !isHidden) el.classList.add("agentty-hidden");
-      else if (!shouldHide && isHidden) el.classList.remove("agentty-hidden");
+      const isHidden = el.classList.contains("xibe-hidden");
+      if (shouldHide && !isHidden) el.classList.add("xibe-hidden");
+      else if (!shouldHide && isHidden) el.classList.remove("xibe-hidden");
     }
     this.hiddenFrom = newFrom;
   }
@@ -492,7 +492,7 @@ class Renderer {
   // Render grid row `r` as a standalone frozen history line (coalesced spans).
   private renderFrozenLine(r: number): HTMLDivElement {
     const el = document.createElement("div");
-    el.className = "agentty-line agentty-frozen";
+    el.className = "xibe-line xibe-frozen";
     const row = this.grid[r];
     let c = 0;
     while (c < this.cols) {
@@ -503,7 +503,7 @@ class Renderer {
         c++;
       }
       const span = document.createElement("span");
-      span.className = "agentty-cell";
+      span.className = "xibe-cell";
       this.applyStyle(span, sid);
       span.textContent = text;
       el.appendChild(span);
@@ -540,7 +540,7 @@ class Renderer {
         row[c + 1].style === sid;
       if (isWide) {
         const span = document.createElement("span");
-        span.className = "agentty-cell agentty-wide";
+        span.className = "xibe-cell xibe-wide";
         this.applyStyle(span, sid);
         span.textContent = row[c].ch;
         frag.appendChild(span);
@@ -572,7 +572,7 @@ class Renderer {
       // Trailing all-default blank run to EOL: skip (keeps the line short).
       if (sid === 0 && c === this.cols && text.trim() === "" && start > 0) break;
       const span = document.createElement("span");
-      span.className = "agentty-cell";
+      span.className = "xibe-cell";
       // Pin the span to EXACTLY ncols columns. Box-drawing/symbol glyphs can
       // render wider than 1ch in the browser font and, accumulated across a
       // row, push the right border off-screen. inline-block + width:Nch forces
@@ -636,12 +636,12 @@ class Renderer {
   // ── cell measurement ────────────────────────────────────────────────────────
   private measureCell(): void {
     const probe = document.createElement("div");
-    probe.className = "agentty-line";
+    probe.className = "xibe-line";
     probe.style.position = "absolute";
     probe.style.visibility = "hidden";
     probe.style.left = "-9999px";
     const span = document.createElement("span");
-    span.className = "agentty-cell";
+    span.className = "xibe-cell";
     span.style.width = ""; // natural width for measurement
     span.style.whiteSpace = "pre";
     span.textContent = "MMMMMMMMMM"; // 10 cells
@@ -656,7 +656,7 @@ class Renderer {
 
   // ── input ─────────────────────────────────────────────────────────────────────
 
-  // Send text to agentty as a BRACKETED PASTE. agentty (via maya) enables
+  // Send text to xibe as a BRACKETED PASTE. xibe (via maya) enables
   // bracketed-paste mode, so wrapping in ESC[200~ … ESC[201~ makes it treat a
   // multi-line paste as one atomic insertion instead of a run of Enter key
   // presses that would submit the composer early. \r\n is normalised to \r
@@ -675,7 +675,7 @@ class Renderer {
     // incl. Escape, Tab, arrows, F-keys, and control combos. We preventDefault
     // AND stopPropagation for keys we handle so VS Code's own keybindings
     // (Escape closing widgets, Ctrl/Cmd shortcuts) don't also fire and steal
-    // the keystroke from agentty.
+    // the keystroke from xibe.
     this.root.addEventListener(
       "keydown",
       (e) => {
@@ -685,7 +685,7 @@ class Renderer {
         if (e.isComposing || e.keyCode === 229) return;
 
         // Terminal-standard copy: if there's a text selection and the user
-        // presses Ctrl/Cmd+C, COPY it — don't send ^C (which quits agentty).
+        // presses Ctrl/Cmd+C, COPY it — don't send ^C (which quits xibe).
         // With NO selection, Ctrl+C falls through to keyToBytes → 0x03 (SIGINT).
         const key = e.key.toLowerCase();
         const sel = window.getSelection();
@@ -707,9 +707,9 @@ class Renderer {
         // so the keystroke was being dropped entirely. Actively pull the
         // clipboard here instead.
         //
-        // agentty treats plain Ctrl+V two ways: bracketed-paste text (what a
+        // xibe treats plain Ctrl+V two ways: bracketed-paste text (what a
         // terminal's paste action sends) inserts text, while raw 0x16 triggers
-        // IMAGE paste (agentty then reads the clipboard image via host tools).
+        // IMAGE paste (xibe then reads the clipboard image via host tools).
         // So: clipboard has text → send it bracketed; clipboard has no text
         // (an image, most likely) → send raw ^V so image paste fires. The host
         // requestPaste fallback covers a sandboxed navigator.clipboard.
@@ -767,10 +767,10 @@ class Renderer {
     // Focus state drives the cursor style (solid block when focused, hollow
     // when not — the terminal convention).
     this.root.addEventListener("focus", () => {
-      this.root.classList.add("agentty-focused");
+      this.root.classList.add("xibe-focused");
     });
     this.root.addEventListener("blur", () => {
-      this.root.classList.remove("agentty-focused");
+      this.root.classList.remove("xibe-focused");
     });
 
     // Stick-to-bottom is intent-based and robust against our own programmatic
@@ -799,7 +799,7 @@ class Renderer {
     const ro = new ResizeObserver(() => this.scheduleResize());
     ro.observe(this.root);
     // The webview often has zero/near-zero size on the first frame (the iframe
-    // hasn't been laid out yet), which would spawn agentty at a 6-row viewport.
+    // hasn't been laid out yet), which would spawn xibe at a 6-row viewport.
     // Poll briefly until we get real dimensions, then rely on the observer.
     this.recomputeSize();
     let tries = 0;
@@ -814,7 +814,7 @@ class Renderer {
   }
 
   // Debounce resize: dragging the panel edge fires the ResizeObserver rapidly,
-  // and each pty resize makes agentty re-lay-out its whole surface. Wait for
+  // and each pty resize makes xibe re-lay-out its whole surface. Wait for
   // the drag to settle, then send once.
   private scheduleResize(): void {
     if (this.resizeTimer !== undefined) clearTimeout(this.resizeTimer);
@@ -830,10 +830,10 @@ class Renderer {
     this.measureCell();
     const w = this.root.clientWidth - 12; // padding
     const h = this.root.clientHeight - 8;
-    // Ignore a not-yet-laid-out webview: spawning agentty at a 1-row viewport
+    // Ignore a not-yet-laid-out webview: spawning xibe at a 1-row viewport
     // squishes everything invisibly. Wait for real height.
     if (h < 20 || w < 20) return false;
-    // Floor the column count so agentty always has room for its logo + core UI
+    // Floor the column count so xibe always has room for its logo + core UI
     // (~52 cols). If the panel is narrower than that, we render at the floor
     // and let the surface scroll horizontally rather than wrap/clip the logo.
     const MIN_COLS = 54;
@@ -849,24 +849,24 @@ class Renderer {
 
   fatal(text: string): void {
     const el = document.createElement("pre");
-    el.className = "agentty-fatal";
+    el.className = "xibe-fatal";
     el.textContent = text;
     this.root.appendChild(el);
     this.scrollToBottom();
   }
 
-  // agentty exited. Show a clear notice with a clickable Restart button that
+  // xibe exited. Show a clear notice with a clickable Restart button that
   // asks the extension host to respawn.
   exited(code: number): void {
     const box = document.createElement("div");
-    box.className = "agentty-exit";
+    box.className = "xibe-exit";
     const msg = document.createElement("div");
     msg.textContent =
       code === 0
-        ? "agentty exited."
-        : `agentty exited (code ${code}).`;
+        ? "xibe exited."
+        : `xibe exited (code ${code}).`;
     const btn = document.createElement("button");
-    btn.className = "agentty-restart-btn";
+    btn.className = "xibe-restart-btn";
     btn.textContent = "Restart agent";
     btn.addEventListener("click", () => {
       box.remove();
@@ -877,28 +877,28 @@ class Renderer {
     this.scrollToBottom();
   }
 
-  // agentty binary wasn't found. Show a friendly setup card with actions.
+  // xibe binary wasn't found. Show a friendly setup card with actions.
   missing(bin: string, configured: boolean): void {
     this.root.replaceChildren();
     const box = document.createElement("div");
-    box.className = "agentty-setup";
+    box.className = "xibe-setup";
 
     const h = document.createElement("div");
-    h.className = "agentty-setup-title";
-    h.textContent = "agentty isn’t installed";
+    h.className = "xibe-setup-title";
+    h.textContent = "xibe isn’t installed";
 
     const p = document.createElement("div");
-    p.className = "agentty-setup-body";
+    p.className = "xibe-setup-body";
     p.textContent = configured
-      ? `The configured binary “${bin}” wasn’t found. Download the latest, fix the path, or install agentty.`
-      : `Couldn’t find “agentty”. Download the latest prebuilt for your platform, or point the extension at an existing binary.`;
+      ? `The configured binary “${bin}” wasn’t found. Download the latest, fix the path, or install xibe.`
+      : `Couldn’t find “xibe”. Download the latest prebuilt for your platform, or point the extension at an existing binary.`;
 
     const actions = document.createElement("div");
-    actions.className = "agentty-setup-actions";
+    actions.className = "xibe-setup-actions";
     const mkBtn = (label: string, action: string, primary = false) => {
       const b = document.createElement("button");
       b.className =
-        "agentty-restart-btn" + (primary ? "" : " agentty-btn-secondary");
+        "xibe-restart-btn" + (primary ? "" : " xibe-btn-secondary");
       b.textContent = label;
       b.addEventListener("click", () => vscode.postMessage({ type: action }));
       return b;
@@ -912,10 +912,10 @@ class Renderer {
     );
 
     const hint = document.createElement("pre");
-    hint.className = "agentty-setup-hint";
+    hint.className = "xibe-setup-hint";
     hint.textContent =
       "# quick install (Linux/macOS):\n" +
-      "curl -fsSL https://raw.githubusercontent.com/1ay1/agentty/master/install.sh | sh";
+      "curl -fsSL https://raw.githubusercontent.com/xibe-ai/xibe/master/install.sh | sh";
 
     box.append(h, p, actions, hint);
     this.root.appendChild(box);
@@ -932,7 +932,7 @@ function keyToBytes(e: KeyboardEvent): Uint8Array | null {
   const mod =
     1 + (e.shiftKey ? 1 : 0) + (e.altKey ? 2 : 0) + (e.ctrlKey ? 4 : 0);
 
-  // Arrows / Home / End: CSI with an optional modifier parameter. agentty uses
+  // Arrows / Home / End: CSI with an optional modifier parameter. xibe uses
   // Ctrl-Arrow (cycle) and Shift-Arrow, so these MUST carry the modifier.
   const csiFinal: Record<string, string> = {
     ArrowUp: "A",
@@ -982,7 +982,7 @@ function keyToBytes(e: KeyboardEvent): Uint8Array | null {
   };
   if (named[e.key] !== undefined) return enc(named[e.key]);
 
-  // Tab / Shift-Tab (agentty: S-Tab cycles profile).
+  // Tab / Shift-Tab (xibe: S-Tab cycles profile).
   if (e.key === "Tab") return enc(e.shiftKey ? "\x1b[Z" : "\t");
 
   // Ctrl+letter → control byte (^A..^_). Also Ctrl+Space → NUL.
@@ -991,7 +991,7 @@ function keyToBytes(e: KeyboardEvent): Uint8Array | null {
     if (up >= 64 && up <= 95) return new Uint8Array([up - 64]);
     if (e.key === " ") return new Uint8Array([0]);
     // Common control punctuation.
-    if (e.key === "/") return new Uint8Array([31]); // ^/  (agentty: models)
+    if (e.key === "/") return new Uint8Array([31]); // ^/  (xibe: models)
   }
 
   // Alt+char → ESC prefix (Meta).
@@ -1013,11 +1013,11 @@ function b64(bytes: Uint8Array): string {
 // ── boot ──────────────────────────────────────────────────────────────────────
 let renderer: Renderer;
 try {
-  const rootEl = document.getElementById("agentty-grid");
-  if (!rootEl) throw new Error("#agentty-grid missing");
+  const rootEl = document.getElementById("xibe-grid");
+  if (!rootEl) throw new Error("#xibe-grid missing");
   renderer = new Renderer(rootEl);
   rootEl.focus();
-  // Keep the grid focused so keys always reach agentty: refocus when the
+  // Keep the grid focused so keys always reach xibe: refocus when the
   // window/webview regains focus or the user clicks anywhere in the panel.
   window.addEventListener("focus", () => rootEl.focus());
   document.addEventListener("click", () => {
@@ -1027,7 +1027,7 @@ try {
 } catch (e) {
   hostLog("WEBVIEW FATAL during boot: " + String(e));
   document.body.innerHTML =
-    '<pre style="color:var(--vscode-errorForeground);padding:8px">agentty webview failed to start: ' +
+    '<pre style="color:var(--vscode-errorForeground);padding:8px">xibe webview failed to start: ' +
     String(e) +
     "\n\nReload the window (Developer: Reload Window) to retry.</pre>";
 }
